@@ -1,0 +1,745 @@
+"""DermaMNIST CNN, training, and the DVC checkpoint.
+
+The network keeps a 3x28x28 image. Each hidden block is a 3x3 convolution,
+ReLU, dropout, and a 2x2 pool. A final linear layer emits 7 logits. Channel
+width halves at each extra layer, so two layers at width 512 are 3-512-256,
+then a 7x7 map and 7 logits. Optuna chooses depth, width, dropout, learning
+rate, weight decay, and batch size. The loss is cross-entropy and the optimizer
+is Adam.
+
+``CNN.load`` uses a local checkpoint when one is already on disk. Otherwise the
+latest fit is read from the DVC remote in ``.dvc/config`` with ``dvc.api.open``
+and cached by md5. An ``s3://`` remote needs ``AWS_ACCESS_KEY_ID`` and
+``AWS_SECRET_ACCESS_KEY``.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import random
+from pathlib import Path
+
+import numpy as np
+import torch
+from dotenv import load_dotenv
+from torch import nn
+from torch.nn import functional as F
+from torch.utils.data import DataLoader, TensorDataset
+
+from derma_mnist.config import ROOT
+
+_MODEL_REPO = "https://github.com/Sidel-Meril/derma-mnist-shortcuts-xyzh.git"
+_MODEL_REMOTE = "demo"
+_MODEL_RELATIVE = "models/checkpoints/derma_cnn.pt"
+LOCAL_MODEL = ROOT / "models" / "checkpoints" / "derma_cnn.pt"
+_session: tuple[str, str | None, Path] | None = None
+
+_ARCH_KEYS = ("n_hidden", "hidden_dim", "dropout", "in_features", "n_classes")
+
+
+def training_device() -> torch.device:
+    """CUDA when a GPU is present, otherwise CPU."""
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
+
+
+def seed_all(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if training_device().type == "cuda":
+        torch.cuda.manual_seed_all(seed)
+
+
+_MONITORS = ("loss", "accuracy_micro")
+
+
+def _snapshot(module: nn.Module) -> dict[str, torch.Tensor]:
+    return {key: value.detach().cpu().clone() for key, value in module.state_dict().items()}
+
+
+def _mean_loss(
+    model: nn.Module,
+    loader: DataLoader,
+    criterion: nn.Module,
+    device: torch.device,
+) -> float:
+    model.eval()
+    total = 0.0
+    seen = 0
+    with torch.inference_mode():
+        for batch_x, batch_y in loader:
+            batch_x = batch_x.to(device)
+            batch_y = batch_y.to(device)
+            loss = criterion(model(batch_x), batch_y)
+            total += float(loss.detach().cpu()) * len(batch_y)
+            seen += len(batch_y)
+    return total / seen
+
+
+def _per_class_f1(confusion: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per-class F1 and labeled-row counts. A zero denominator is 0."""
+    true_positive = np.diag(confusion).astype(np.float64)
+    support = confusion.sum(axis=1).astype(np.float64)
+    predicted = confusion.sum(axis=0).astype(np.float64)
+    precision = np.divide(
+        true_positive, predicted, out=np.zeros_like(true_positive), where=predicted > 0
+    )
+    recall = np.divide(true_positive, support, out=np.zeros_like(true_positive), where=support > 0)
+    denom = precision + recall
+    score = np.divide(
+        2.0 * precision * recall, denom, out=np.zeros_like(true_positive), where=denom > 0
+    )
+    return score, support
+
+
+def _macro_f1(confusion: np.ndarray) -> float:
+    """Unweighted mean F1 over classes that appear in the labels."""
+    score, support = _per_class_f1(confusion)
+    present = support > 0
+    if not np.any(present):
+        return 0.0
+    return float(score[present].mean())
+
+
+def _inv_weight_f1(confusion: np.ndarray) -> float:
+    """Mean F1 weighted by the inverse labeled-row count of each present class."""
+    score, support = _per_class_f1(confusion)
+    present = support > 0
+    if not np.any(present):
+        return 0.0
+    weights = 1.0 / support[present]
+    return float(np.dot(weights, score[present]) / weights.sum())
+
+
+def _macro_accuracy(confusion: np.ndarray) -> float:
+    """Unweighted mean of per-class recall over classes present in the labels."""
+    true_positive = np.diag(confusion).astype(np.float64)
+    support = confusion.sum(axis=1).astype(np.float64)
+    present = support > 0
+    if not np.any(present):
+        return 0.0
+    recall = np.divide(true_positive, support, out=np.zeros_like(true_positive), where=present)
+    return float(recall[present].mean())
+
+
+def _micro_accuracy(confusion: np.ndarray) -> float:
+    """Fraction of matching labels."""
+    total = float(confusion.sum())
+    if total == 0.0:
+        return 0.0
+    return float(np.diag(confusion).sum() / total)
+
+
+def _micro_f1(confusion: np.ndarray) -> float:
+    """F1 from pooled true positives, false positives, and false negatives."""
+    true_positive = float(np.diag(confusion).sum())
+    predicted = float(confusion.sum(axis=0).sum())
+    support = float(confusion.sum(axis=1).sum())
+    if predicted == 0.0 or support == 0.0:
+        return 0.0
+    precision = true_positive / predicted
+    recall = true_positive / support
+    denom = precision + recall
+    if denom == 0.0:
+        return 0.0
+    return float(2.0 * precision * recall / denom)
+
+
+def _counts(confusion: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    true_positive = np.diag(confusion).astype(np.float64)
+    support = confusion.sum(axis=1).astype(np.float64)
+    predicted = confusion.sum(axis=0).astype(np.float64)
+    return true_positive, support, predicted
+
+
+def _macro_precision(confusion: np.ndarray) -> float:
+    """Unweighted mean precision over classes present in the labels."""
+    true_positive, support, predicted = _counts(confusion)
+    precision = np.divide(
+        true_positive, predicted, out=np.zeros_like(true_positive), where=predicted > 0
+    )
+    present = support > 0
+    if not np.any(present):
+        return 0.0
+    return float(precision[present].mean())
+
+
+def _micro_precision(confusion: np.ndarray) -> float:
+    """Precision from pooled true positives and predicted rows."""
+    true_positive, _, predicted = _counts(confusion)
+    total = float(predicted.sum())
+    if total == 0.0:
+        return 0.0
+    return float(true_positive.sum() / total)
+
+
+def _micro_recall(confusion: np.ndarray) -> float:
+    """Recall from pooled true positives and labeled rows."""
+    true_positive, support, _ = _counts(confusion)
+    total = float(support.sum())
+    if total == 0.0:
+        return 0.0
+    return float(true_positive.sum() / total)
+
+
+def _matthews(confusion: np.ndarray) -> float:
+    """Multiclass Matthews correlation. A zero denominator is 0."""
+    _, support, predicted = _counts(confusion)
+    n_samples = float(predicted.sum())
+    n_correct = float(np.trace(confusion))
+    cov_ytyp = n_correct * n_samples - float(np.dot(support, predicted))
+    cov_ypyp = n_samples**2 - float(np.dot(predicted, predicted))
+    cov_ytyt = n_samples**2 - float(np.dot(support, support))
+    denom = cov_ypyp * cov_ytyt
+    if denom == 0.0:
+        return 0.0
+    return float(cov_ytyp / np.sqrt(denom))
+
+
+def _true_negative_rate(confusion: np.ndarray) -> tuple[float | None, float | None]:
+    """Macro and micro true-negative rate over present classes that have a negative."""
+    true_positive, support, predicted = _counts(confusion)
+    total = float(predicted.sum())
+    if total == 0.0:
+        return None, None
+    negatives = total - support
+    true_negative = negatives - (predicted - true_positive)
+    present = support > 0
+    defined = present & (negatives > 0)
+    if np.any(defined):
+        rate = np.divide(
+            true_negative, negatives, out=np.zeros_like(true_negative), where=defined
+        )
+        macro: float | None = float(rate[defined].mean())
+    else:
+        macro = None
+    if not np.any(present):
+        return macro, None
+    negative_total = float(negatives[present].sum())
+    if negative_total == 0.0:
+        return macro, None
+    return macro, float(true_negative[present].sum() / negative_total)
+
+
+def classification_scores(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float | None]:
+    """Label scores for one split. Macro averages use classes present in the labels."""
+    y_true = np.asarray(y_true, dtype=np.int64).reshape(-1)
+    y_pred = np.asarray(y_pred, dtype=np.int64).reshape(-1)
+    if y_true.size == 0:
+        return _scores(np.zeros((0, 0), dtype=np.int64))
+    n_classes = int(max(int(y_true.max()), int(y_pred.max()))) + 1
+    confusion = np.zeros((n_classes, n_classes), dtype=np.int64)
+    np.add.at(confusion, (y_true, y_pred), 1)
+    return _scores(confusion)
+
+
+def _scores(confusion: np.ndarray) -> dict[str, float | None]:
+    recall_macro = _macro_accuracy(confusion)
+    true_negative_macro, true_negative_micro = _true_negative_rate(confusion)
+    return {
+        "accuracy_macro": recall_macro,
+        "accuracy_micro": _micro_accuracy(confusion),
+        "f1_macro": _macro_f1(confusion),
+        "f1_micro": _micro_f1(confusion),
+        "inv_weight_f1": _inv_weight_f1(confusion),
+        "precision_macro": _macro_precision(confusion),
+        "precision_micro": _micro_precision(confusion),
+        "recall_macro": recall_macro,
+        "recall_micro": _micro_recall(confusion),
+        "balanced_accuracy": recall_macro,
+        "matthews_corrcoef": _matthews(confusion),
+        "true_negative_rate_macro": true_negative_macro,
+        "true_negative_rate_micro": true_negative_micro,
+    }
+
+
+_RECORDED_SCORES = ("accuracy_macro", "accuracy_micro", "f1_macro", "f1_micro")
+
+
+def _classify(
+    model: nn.Module,
+    loader: DataLoader,
+    criterion: nn.Module,
+    device: torch.device,
+) -> dict[str, float | None]:
+    """Eval-mode mean loss, and macro and micro accuracy and F1."""
+    model.eval()
+    total = 0.0
+    seen = 0
+    confusion: np.ndarray | None = None
+    with torch.inference_mode():
+        for batch_x, batch_y in loader:
+            batch_x = batch_x.to(device)
+            batch_y = batch_y.to(device)
+            logits = model(batch_x)
+            if confusion is None:
+                n_classes = int(logits.shape[1])
+                confusion = np.zeros((n_classes, n_classes), dtype=np.int64)
+            loss = criterion(logits, batch_y)
+            total += float(loss.detach().cpu()) * len(batch_y)
+            predicted = logits.argmax(dim=1)
+            seen += len(batch_y)
+            np.add.at(
+                confusion,
+                (batch_y.detach().cpu().numpy(), predicted.detach().cpu().numpy()),
+                1,
+            )
+    if confusion is None or seen == 0:
+        raise ValueError("train and eval splits must both be non-empty")
+    scores = _scores(confusion)
+    scores["loss"] = total / seen
+    return scores
+
+
+def _tensor_dataset(features: np.ndarray, labels: np.ndarray) -> TensorDataset:
+    pixels = torch.from_numpy(np.ascontiguousarray(features))
+    targets = torch.from_numpy(np.ascontiguousarray(np.asarray(labels, dtype=np.int64)))
+    return TensorDataset(pixels, targets)
+
+
+def _image_side(in_features: int, channels: int = 3) -> int:
+    """Side length of a square ``channels``-channel image with ``in_features`` pixels."""
+    if channels < 1 or in_features % channels != 0:
+        raise ValueError(f"in_features {in_features} is not {channels} channels")
+    area = in_features // channels
+    side = int(math.isqrt(area))
+    if side < 1 or side * side != area:
+        raise ValueError(f"in_features {in_features} is not a square {channels}-channel image")
+    return side
+
+
+class CNN(nn.Module):
+    """Vanilla CNN: ``n_hidden`` Conv-ReLU-Dropout-Pool blocks, then logits.
+
+    The class name stays ``CNN`` so ``CNN.load`` and the ``derma_cnn`` checkpoint
+    stay the same. ``load`` rebuilds this class from a local checkpoint or the
+    DVC remote. ``save`` writes ``state_dict``, ``columns``, and ``hparams``.
+    """
+
+    def __init__(
+        self,
+        n_hidden: int,
+        hidden_dim: int,
+        dropout: float,
+        *,
+        in_features: int = 2352,
+        n_classes: int = 7,
+    ) -> None:
+        super().__init__()
+        if n_hidden < 1:
+            raise ValueError("n_hidden must be at least 1")
+        side = _image_side(in_features)
+        self.dropout = nn.Dropout(float(dropout))
+        self.pool = nn.MaxPool2d(kernel_size=2)
+        hidden = int(hidden_dim)
+        layers: list[nn.Conv2d] = []
+        in_channels = 3
+        for _ in range(n_hidden):
+            out = max(hidden, n_classes)
+            layers.append(nn.Conv2d(in_channels, out, kernel_size=3, padding=1))
+            in_channels = out
+            hidden = max(hidden // 2, n_classes)
+            side //= 2
+            if side < 1:
+                raise ValueError("n_hidden pools the map below one pixel")
+        self.hidden = nn.ModuleList(layers)
+        self.logits = nn.Linear(in_channels * side * side, n_classes)
+
+    @classmethod
+    def from_hparams(cls, hparams: dict[str, float | int]) -> CNN:
+        """Build the architecture stored in a tune result or a checkpoint."""
+        return cls(
+            n_hidden=int(hparams["n_hidden"]),
+            hidden_dim=int(hparams["hidden_dim"]),
+            dropout=float(hparams["dropout"]),
+            in_features=int(hparams["in_features"]),
+            n_classes=int(hparams["n_classes"]),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        for layer in self.hidden:
+            x = self.pool(self.dropout(F.relu(layer(x))))
+        return self.logits(torch.flatten(x, 1))
+
+    @staticmethod
+    def data_loaders(
+        train_x: np.ndarray,
+        train_y: np.ndarray,
+        eval_x: np.ndarray,
+        eval_y: np.ndarray,
+        *,
+        batch_size: int,
+        seed: int,
+    ) -> tuple[DataLoader, DataLoader]:
+        """Shuffled train loader and an ordered eval loader."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
+        generator = torch.Generator()
+        generator.manual_seed(seed)
+        loader_kwargs = {"pin_memory": True} if training_device().type == "cuda" else {}
+        train_loader = DataLoader(
+            _tensor_dataset(train_x, train_y),
+            batch_size=batch_size,
+            shuffle=True,
+            generator=generator,
+            **loader_kwargs,
+        )
+        eval_loader = DataLoader(
+            _tensor_dataset(eval_x, eval_y),
+            batch_size=batch_size,
+            shuffle=False,
+            **loader_kwargs,
+        )
+        return train_loader, eval_loader
+
+    def fit(
+        self,
+        train_x: np.ndarray,
+        train_y: np.ndarray,
+        eval_x: np.ndarray,
+        eval_y: np.ndarray,
+        hparams: dict[str, float | int],
+        *,
+        epochs: int,
+        seed: int,
+        record_scores: bool = False,
+        patience: int | None = None,
+        monitor: str = "loss",
+    ) -> dict[str, list[float]]:
+        """Adam on cross-entropy. Patience restores the best monitored epoch."""
+        if len(train_x) == 0 or len(eval_x) == 0:
+            raise ValueError("train and eval splits must both be non-empty")
+        train_loader, eval_loader = self.data_loaders(
+            train_x,
+            train_y,
+            eval_x,
+            eval_y,
+            batch_size=int(hparams["batch_size"]),
+            seed=seed,
+        )
+        return self.fit_from_dataset(
+            train_loader,
+            eval_loader,
+            hparams,
+            epochs=epochs,
+            seed=seed,
+            record_scores=record_scores,
+            patience=patience,
+            monitor=monitor,
+        )
+
+    def fit_from_dataset(
+        self,
+        train_loader: DataLoader,
+        eval_loader: DataLoader,
+        hparams: dict[str, float | int],
+        *,
+        epochs: int,
+        seed: int,
+        record_scores: bool = False,
+        patience: int | None = None,
+        monitor: str = "loss",
+    ) -> dict[str, list[float]]:
+        """Adam on cross-entropy for a fixed epoch budget.
+
+        ``patience`` stops the loop once ``monitor`` has failed to improve for
+        that many epochs, then restores the best epoch. ``loss`` is the eval
+        cross-entropy and is minimized. ``accuracy_micro`` is the eval micro
+        accuracy and is maximized. Accuracy and F1 stay on the history and do
+        not choose the stopping epoch. With ``record_scores``, macro and micro
+        accuracy and F1 are scored in eval mode on both loaders.
+        """
+        if epochs < 1:
+            raise ValueError("epochs must be at least 1")
+        if patience is not None and patience < 1:
+            raise ValueError("patience must be at least 1")
+        if monitor not in _MONITORS:
+            raise ValueError("monitor must be loss or accuracy_micro")
+        if len(train_loader) == 0 or len(eval_loader) == 0:
+            raise ValueError("train and eval splits must both be non-empty")
+        seed_all(seed)
+        self.cpu()
+        for layer in (*self.hidden, self.logits):
+            layer.reset_parameters()
+        device = training_device()
+        self.to(device)
+        optimizer = torch.optim.Adam(
+            self.parameters(),
+            lr=float(hparams["lr"]),
+            weight_decay=float(hparams["weight_decay"]),
+        )
+        criterion = nn.CrossEntropyLoss()
+        history: dict[str, list[float]] = {"train": [], "eval": []}
+        if record_scores:
+            for split in ("train", "eval"):
+                for name in _RECORDED_SCORES:
+                    history[f"{name}_{split}"] = []
+        best_value = math.inf if monitor == "loss" else -math.inf
+        best_state: dict[str, torch.Tensor] | None = None
+        stale = 0
+        for _epoch in range(epochs):
+            self.train()
+            total = 0.0
+            seen = 0
+            for batch_x, batch_y in train_loader:
+                batch_x = batch_x.to(device)
+                batch_y = batch_y.to(device)
+                optimizer.zero_grad(set_to_none=True)
+                loss = criterion(self(batch_x), batch_y)
+                loss.backward()
+                optimizer.step()
+                total += float(loss.detach().cpu()) * len(batch_y)
+                seen += len(batch_y)
+            history["train"].append(total / seen)
+            eval_scores: dict[str, float | None] | None = None
+            if record_scores or monitor == "accuracy_micro":
+                if record_scores:
+                    train_scores = _classify(self, train_loader, criterion, device)
+                eval_scores = _classify(self, eval_loader, criterion, device)
+                eval_loss = eval_scores["loss"]
+                if eval_loss is None:
+                    raise ValueError("eval loss is missing")
+                history["eval"].append(eval_loss)
+                if record_scores:
+                    for name in _RECORDED_SCORES:
+                        history[f"{name}_train"].append(train_scores[name])
+                        history[f"{name}_eval"].append(eval_scores[name])
+            else:
+                history["eval"].append(_mean_loss(self, eval_loader, criterion, device))
+            if patience is None:
+                continue
+            if monitor == "loss":
+                current = history["eval"][-1]
+            else:
+                if eval_scores is None:
+                    raise ValueError("accuracy_micro is missing")
+                score = eval_scores["accuracy_micro"]
+                if score is None:
+                    raise ValueError("accuracy_micro is missing")
+                current = score
+            improved = current < best_value if monitor == "loss" else current > best_value
+            if improved:
+                best_value = current
+                best_state = _snapshot(self)
+                stale = 0
+            else:
+                stale += 1
+                if stale >= patience:
+                    break
+        if best_state is not None:
+            self.load_state_dict(best_state)
+        self.eval()
+        self.cpu()
+        return history
+
+    @torch.inference_mode()
+    def predict_proba(self, pixels: np.ndarray, batch_size: int) -> np.ndarray:
+        """Class probabilities. Column order is the label index."""
+        device = next(self.parameters()).device
+        self.eval()
+        chunks: list[np.ndarray] = []
+        for start in range(0, len(pixels), batch_size):
+            batch = torch.from_numpy(np.ascontiguousarray(pixels[start : start + batch_size])).to(
+                device
+            )
+            logits = self(batch)
+            chunks.append(torch.softmax(logits, dim=1).detach().cpu().numpy())
+        return np.concatenate(chunks, axis=0)
+
+    def save(
+        self,
+        path: Path,
+        columns: list[str],
+        hparams: dict[str, float | int],
+    ) -> None:
+        """Write a CPU checkpoint. Keys are ``state_dict``, ``columns``, and ``hparams``."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        module = self.cpu()
+        module.eval()
+        torch.save(
+            {
+                "state_dict": module.state_dict(),
+                "columns": list(columns),
+                "hparams": {
+                    key: hparams[key] for key in (*_ARCH_KEYS, "lr", "weight_decay", "batch_size")
+                },
+            },
+            path,
+        )
+
+    @classmethod
+    def load(cls, path: Path | str | None = None) -> dict[str, object]:
+        """Local checkpoint, else the DVC remote.
+
+        Keys are ``model``, ``columns``, and ``hparams``.
+        """
+        blob = torch.load(ensure_model_file(path), map_location="cpu", weights_only=False)
+        if not isinstance(blob, dict) or "state_dict" not in blob or "columns" not in blob:
+            raise TypeError(
+                "derma model must be a torch checkpoint dict with state_dict and columns, "
+                f"got {type(blob).__name__}"
+            )
+        hparams = blob.get("hparams")
+        if not isinstance(hparams, dict) or any(key not in hparams for key in _ARCH_KEYS):
+            raise TypeError("derma model checkpoint is missing architecture hparams")
+        model = cls.from_hparams(hparams)
+        model.load_state_dict(blob["state_dict"])
+        model.eval()
+        return {"model": model, "columns": list(blob["columns"]), "hparams": dict(hparams)}
+
+
+def _env(name: str) -> str:
+    return os.getenv(f"DERMA_{name}", "").strip()
+
+
+def _cache_dir() -> Path:
+    override = _env("CACHE")
+    if override:
+        return Path(override)
+    local = os.getenv("LOCALAPPDATA", "").strip()
+    if local:
+        return Path(local) / "derma-mnist-model"
+    xdg = os.getenv("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".cache"
+    return base / "derma-mnist-model"
+
+
+def _repo_and_rev() -> tuple[str, str | None]:
+    repo = _env("REPO") or _MODEL_REPO
+    rev = _env("REV") or None
+    return repo, rev
+
+
+def _checksum(info: dict[str, object]) -> str:
+    sources: list[dict[str, object]] = [info]
+    nested = info.get("dvc_info")
+    if isinstance(nested, dict):
+        sources.append(nested)
+    for source in sources:
+        raw = source.get("md5")
+        if not isinstance(raw, str) or not raw.strip():
+            raw = source.get("checksum")
+        if isinstance(raw, str) and raw.strip():
+            text = raw.strip()
+            if text.startswith("md5:"):
+                text = text[4:]
+            return text.split(".", 1)[0]
+    raise RuntimeError("DVC model info has no md5 checksum")
+
+
+def _clone_error(repo: str) -> RuntimeError:
+    return RuntimeError(
+        f"could not clone {repo}. Authenticate to GitHub so this process can read it "
+        "(gh auth login, or a credential helper for https://github.com)."
+    )
+
+
+def _remote_url(name: str) -> str:
+    """URL of one remote in ``.dvc/config``. A local demo path is not ``s3://``."""
+    config = (ROOT / ".dvc" / "config").read_text(encoding="utf-8")
+    headers = {f"['remote \"{name}\"']", f'[remote "{name}"]'}
+    in_section = False
+    for line in config.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_section = stripped in headers
+            continue
+        if not in_section:
+            continue
+        key, sep, raw = stripped.partition("=")
+        if sep and key.strip() == "url":
+            value = raw.strip().strip('"').strip("'")
+            if value:
+                return value
+    raise RuntimeError(f"DVC remote {name} has no url in .dvc/config")
+
+
+def _remote_md5(repo: str, rev: str | None) -> str:
+    from dvc.api import DVCFileSystem
+    from dvc.scm import CloneError
+
+    os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
+    filesystem = DVCFileSystem(repo, rev=rev) if rev else DVCFileSystem(repo)
+    try:
+        info = filesystem.info(_MODEL_RELATIVE)
+    except CloneError as exc:
+        raise _clone_error(repo) from exc
+    return _checksum(info)
+
+
+def _read_remote_model(repo: str, rev: str | None) -> bytes:
+    import dvc.api
+    from dvc.scm import CloneError
+
+    os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
+    kwargs: dict[str, object] = {"repo": repo, "remote": _MODEL_REMOTE, "mode": "rb"}
+    if rev:
+        kwargs["rev"] = rev
+    try:
+        with dvc.api.open(_MODEL_RELATIVE, **kwargs) as source:
+            data = source.read()
+    except CloneError as exc:
+        raise _clone_error(repo) from exc
+    if not data:
+        raise RuntimeError(f"DVC remote returned an empty {_MODEL_RELATIVE}")
+    return data
+
+
+def _require_object_storage_credentials() -> None:
+    url = _remote_url(_MODEL_REMOTE)
+    if not url.startswith("s3://"):
+        return
+    load_dotenv(ROOT / ".env")
+    key = os.getenv("AWS_ACCESS_KEY_ID", "").strip()
+    secret = os.getenv("AWS_SECRET_ACCESS_KEY", "").strip()
+    if key and secret:
+        return
+    raise RuntimeError(
+        "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required to download "
+        f"the model from the {_MODEL_REMOTE} DVC remote."
+    )
+
+
+def fetch_cached_model() -> Path:
+    """Md5-cached checkpoint. Download with ``dvc.api.open`` when the hash is new."""
+    global _session
+    repo, rev = _repo_and_rev()
+    cached = _session
+    if cached is not None and cached[0] == repo and cached[1] == rev and cached[2].is_file():
+        return cached[2]
+    digest = _remote_md5(repo, rev)
+    dest = _cache_dir() / f"{digest}.pt"
+    if not dest.is_file():
+        _require_object_storage_credentials()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        partial = dest.with_suffix(".pt.partial")
+        try:
+            partial.write_bytes(_read_remote_model(repo, rev))
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(
+                f"could not download {_MODEL_RELATIVE} from the {_MODEL_REMOTE} DVC remote"
+            ) from exc
+        partial.replace(dest)
+    _session = (repo, rev, dest)
+    return dest
+
+
+def ensure_model_file(path: Path | str | None = None) -> Path:
+    """Named file, env file, local artifact, then the DVC md5 cache."""
+    if path is not None and str(path).strip():
+        chosen: Path | None = Path(path)
+    else:
+        override = _env("MODEL")
+        chosen = Path(override) if override else None
+    if chosen is None and LOCAL_MODEL.is_file():
+        chosen = LOCAL_MODEL
+    if chosen is not None:
+        if not chosen.is_file():
+            raise FileNotFoundError(f"derma model not found: {chosen}")
+        return chosen
+    return fetch_cached_model()

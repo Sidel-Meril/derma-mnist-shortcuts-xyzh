@@ -1,0 +1,66 @@
+[project]
+name = "derma-mnist-shortcuts-xyzh"
+version = "0.1.0"
+description = "DermaMNIST demo of the ml-model-template stage layout: Zenodo extract, column contract, PyTorch CNN tuned with Optuna."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "attrs>=25.1",
+    "dvc[s3]>=3.59",
+    "grad-cam>=1.5.7",
+    "matplotlib>=3.9",
+    "numpy>=2.0",
+    "opencv-python>=4.10",
+    "optuna>=4.0",
+    "pandas>=2.2",
+    "pandera>=0.36.0",
+    "plotly>=7.1.0",
+    "pyarrow>=17",
+    "python-dotenv>=1.0",
+    "pyyaml>=6",
+    "scikit-learn>=1.6",
+    "tensordict>=0.15.6",
+    "torch>=2.5",
+    "torchvision>=0.20",
+]
+
+[dependency-groups]
+dev = [
+    "ipykernel>=6.29",
+    "jupyter>=1.1",
+    "pytest>=8",
+    "ruff>=0.8",
+]
+
+# Windows wheels on PyPI are CPU-only. CUDA 12.6 still includes Pascal
+# (GTX 1080, compute 6.1). Newer CUDA builds drop that GPU.
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu126", marker = "sys_platform == 'win32'" },
+]
+torchvision = [
+  { index = "pytorch-cu126", marker = "sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/derma_mnist", "src/generator"]

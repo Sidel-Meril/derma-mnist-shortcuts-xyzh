@@ -1,0 +1,26 @@
+---
+description: Requirements for the raw-column data contract
+alwaysApply: true
+---
+
+# Data contract
+
+The key words MUST, MUST NOT, SHOULD, and MAY are used as in RFC 2119.
+
+`src/<package>/data_contract.yaml` is the raw-column contract. `src/<package>/data_contract.py` loads it as `DataContract`.
+
+- The YAML MUST contain `version`, `query`, and `columns`.
+- The YAML MUST NOT use `key`, `target`, `features`, `log`, or `role`.
+- Every column MUST have `dtype`, `nullable`, and `sources`. `dtype` MUST be `integer`, `string`, or `numeric`.
+- `dtype: integer` MUST be produced by the single `_as_integer` cast in `data_contract.py`. That cast MUST NOT name `int64` or `int32`. The data contract MUST NOT choose an integer width.
+- To add or change a raw column, edit `data_contract.yaml` and the stage that produces the value in the same change. Do not put an integer width on the column.
+- `sources` MUST name the column the transform reads. `apply` MUST start from that source, and MUST use an already-built column of the same name when one exists.
+- A column MAY have `values`. `values` MUST be either a list of allowed scalars or a list of one-key maps from an input label to an output label.
+- A column MAY have `transform`, a list of steps applied in order. Each step MUST be one of `str`, `num`, `query`, or `map`.
+- A `str` step MUST be `lower`, `strip`, `upper`, `str[0]`, or `extract(<pattern>, expand=True|False)`.
+- A `num` step MUST be `to_int` or `fillna(<number>)`.
+- A `query` step MUST match `<column> == '<literal>'` and MUST set `value`. `value: "pd.NA"` MUST become a missing value.
+- A `map` step MUST use `${<column>.values}` and MAY set `fallback`. The token MUST resolve to that column's `values` or its one-key map.
+- `apply` MUST return only the contract columns, in YAML order.
+- `validate` MUST check the applied frame with pandera: dtype, nullability, and allowed outputs from `values` or from the map's output labels. It MUST return that frame.
+- `apply` MUST NOT build the modeling matrix. Model inputs come from the model contract.

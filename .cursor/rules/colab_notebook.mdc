@@ -1,0 +1,36 @@
+---
+description: Standalone Colab copy of the DermaMNIST pipeline
+globs: notebooks/colab_notebook.ipynb
+alwaysApply: false
+---
+
+# Colab notebook
+
+`notebooks/colab_notebook.ipynb` runs the pipeline in Colab without this repository. Do not clone the repo, do not `pip install` this project, and do not import a `derma_mnist` that came from a checkout.
+
+Cells run from top to bottom in one kernel. Running a cell executes that step. The statements in the cell are the step.
+
+- Only four cells use `%%writefile`: `src/derma_mnist/data_contract.yaml`, `src/derma_mnist/data_contract.py`, `src/derma_mnist/model_contract.yaml`, and `src/derma_mnist/model_contract.py`.
+- The config cell and the model cell run directly. Drop every `from derma_mnist...` import; those names already exist in the kernel. The config cell sets `__file__` to `src/derma_mnist/config.py` under the kernel root, then sets `ROOT` and the contract paths. The model cell defines `CNN`.
+- The cell after the contracts loads `DataContract` and `ModelingContract` with `importlib`. Do not import them through a package `__init__`.
+- The Drive cell is the extract. Do not add a stage `01` cell.
+- Engineer, split, tune, train, and eval each run as the body of their own cell, using the kernel paths from `dvc.yaml`. Do not wrap that body in `run` or `main`. Do not import argparse, and do not call `main`. A helper that the cell calls more than once may stay a function in that cell. Leave tune at 5 trials, 2 epochs, and 5 folds. Leave train at 8 epochs.
+- Do not add `%%writefile` cells for `__init__.py` or `.dvc/config`. There is no SQL extract.
+- When `config.py`, `model.py`, a stage, or a contract changes, refresh that cell from the repository in the same change.
+- Read credentials only with `google.colab.userdata`. When a secret exists, set that same name on `os.environ`: `DERMA_MODEL`, `DERMA_REV`, `DERMA_CACHE`, `DERMA_REPO`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`. Do not print the values and do not write `.env`.
+- The raw extract comes from `DRIVE_DATA_URL`, a Google Drive file or folder link. Download it with the user's Colab Google login into `data/raw_images.parquet` and `data/raw_images.npy`. Do not download DermaMNIST inside the notebook. Local checkouts use `scripts/pull_dermamnist.py`.
+- The kernel working directory holds `data/`, `models/`, `models/checkpoints/`, `reports/`, and `reports/plots/`.
+
+```python
+import os
+
+from google.colab import userdata
+
+value = userdata.get("AWS_ACCESS_KEY_ID")
+if value.strip():
+    os.environ["AWS_ACCESS_KEY_ID"] = value.strip()
+```
+
+```python
+DRIVE_DATA_URL = "https://drive.google.com/file/d/<id>/view"
+```

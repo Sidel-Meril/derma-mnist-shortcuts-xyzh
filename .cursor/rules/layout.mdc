@@ -1,0 +1,27 @@
+---
+description: Layout for the DermaMNIST CNN training repository
+alwaysApply: true
+---
+
+# Layout
+
+```text
+src/<package>/NN_<step>.py
+src/<package>/data_contract.py
+src/<package>/data_contract.yaml
+src/<package>/model_contract.py
+src/<package>/model_contract.yaml
+src/<package>/model.py
+src/<package>/config.py
+notebooks/
+dvc.yaml
+tests/
+data/  models/  models/checkpoints/  reports/  reports/plots/
+```
+
+- The numeric prefix is pipeline order. `dvc.yaml` has one stage per script, in that order.
+- `data_contract.py` is the raw-column contract. `model_contract.py` is the modeling-table contract. `config.py` is where paths and the pixel normalization live. `model.py` is the network shared by tune, train, and eval. `CNN.load` reads a local checkpoint or the DVC remote. `CNN.save` writes the checkpoint.
+- A stage reads the previous artifact and writes its own. A notebook is an engineering example: the cells contain the network, the pixel step, and the training loop.
+- A helper used by one stage stays in that stage file. The network shared by tune, train, and eval lives in `model.py`.
+- Add a stage with the next number, a `dvc.yaml` stage, and a Make target. Keep a single package under `src/`.
+- Tune, train, and eval MUST write the reports in the reporting rule. `dvc.yaml` MUST list those outs.

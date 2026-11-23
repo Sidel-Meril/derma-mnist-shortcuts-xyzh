@@ -1,0 +1,15 @@
+---
+description: Naming for the DermaMNIST CNN stages, contract columns, and artifacts
+alwaysApply: true
+---
+
+# Naming
+
+- Modules, functions, contract columns, and artifact stems use `snake_case`.
+- Stage files are `NN_verb.py`, for example `01_get_data.py` and `02_engineer.py`.
+- The package name is the model name: `derma_mnist`.
+- Modeling columns are grouped as `key`, `target`, `features`, and `log`. Every column has `dtype` and `nullable`.
+- One column is the `key`. One column is the `target`. Model inputs are the `features` group. `log` columns stay on the table and are not model inputs.
+- A string feature has a `categories` list. A numeric code stays a number.
+- A tensor feature sets `storage: npy` and `shape`. Its rows align with the modeling parquet. It is not a parquet column.
+- Artifacts sit in `data/`, `models/`, and `reports/` under a stem that names the table or model (`raw_images.parquet`, `models/checkpoints/derma_mlp.pt`, `best_params.json`). The final-training checkpoint sits in `models/checkpoints/`. Report files MUST follow the reporting rule.

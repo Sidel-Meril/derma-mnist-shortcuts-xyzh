@@ -1,0 +1,28 @@
+---
+description: Requirements for the modeling-table contract
+alwaysApply: true
+---
+
+# Model contract
+
+The key words MUST, MUST NOT, SHOULD, and MAY are used as in RFC 2119.
+
+`src/<package>/model_contract.yaml` is the modeling table. `src/<package>/model_contract.py` loads it as `ModelingContract`.
+
+- The YAML MUST contain `version`, `key`, `target`, `features`, and `log`.
+- The YAML MUST NOT use a flat `columns` map or a `role` field.
+- `key` MUST contain exactly one column. `target` MUST contain exactly one column.
+- `features` MUST be the model inputs, in the order the model receives them.
+- `log` columns MUST stay on the modeling table and MUST NOT be model inputs.
+- Every column MUST have `dtype` and `nullable`. `dtype` MUST be `int`, `float`, or `string`. The YAML MUST NOT say `int64`, `int32`, or `float64`.
+- `validate` MUST coerce each tabular `int` tensor to the width named by `_INT` in `model_contract.py` when the tensor is not already that dtype. To migrate modeling integers, for example from int64 to int32, change `_INT` only. Do not edit the YAML or the stages.
+- To add a modeling column, add it under `key`, `target`, `features`, or `log`, and produce it in the stage that writes the modeling table in the same change.
+- A column MAY have `categories`, `min`, and `max`.
+- A string feature MUST have `categories`. A numeric code MUST stay one number; `categories` on an int column are an allowed-value check, not dummy columns.
+- A feature MAY set `storage: npy` and `shape`. That feature is a tensor aligned to the table row order. It MUST NOT be a parquet column. `feature_matrix` MUST return those rows. `feature_frame` MUST skip it.
+- `ModelingContract.load` MUST read those four groups. `columns` MUST be `key`, then `target`, then `features`, then `log`.
+- `target` MUST be the target column name. `features` MUST be the feature names in YAML order.
+- `validate` MUST check the tabular columns with pandera's TensorDict schema and MUST return that TensorDict in contract column order, omitting `storage: npy` features. A missing tabular contract column MUST be rejected. A string column is the integer index of its `categories` list.
+- `feature_frame` MUST return only the tabular `features` columns as a TensorDict.
+- The stage that writes the modeling table MUST return only a TensorDict that has passed `validate`.
+- Training and evaluation MUST take tensor inputs from `feature_matrix` and the label from `target`. They MUST NOT rebuild inputs from a role.

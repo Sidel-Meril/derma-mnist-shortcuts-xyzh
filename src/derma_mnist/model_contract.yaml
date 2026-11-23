@@ -1,0 +1,49 @@
+# Modeling table for the DermaMNIST CNN demo.
+# The pixel tensor is the model input. It is stored as NCHW float32 in
+# data/pixels.npy, aligned to this table's row order. Tabular columns stay
+# in the parquet. The CNN keeps 3x28x28, stacks Conv + ReLU + Dropout + Pool,
+# then 7 logits. Channel width follows
+# https://www.kaggle.com/code/nghihuynh/cifar-10-mlp-cnn-resnet9-classifier
+# (Apache 2.0).
+version: 1
+
+key:
+  image_id:
+    dtype: int
+    nullable: false
+    min: 1
+
+target:
+  label:
+    dtype: int
+    nullable: false
+    categories: [0, 1, 2, 3, 4, 5, 6]
+
+features:
+  pixels:
+    dtype: float
+    nullable: false
+    storage: npy
+    shape: [3, 28, 28]
+
+log:
+  label_name:
+    dtype: string
+    nullable: false
+    categories:
+      - actinic keratoses and intraepithelial carcinoma
+      - basal cell carcinoma
+      - benign keratosis-like lesions
+      - dermatofibroma
+      - melanoma
+      - melanocytic nevi
+      - vascular lesions
+  derma_split:
+    dtype: string
+    nullable: false
+    categories: [train, val, test]
+  pixel_mean:
+    dtype: float
+    nullable: false
+    min: -1
+    max: 1

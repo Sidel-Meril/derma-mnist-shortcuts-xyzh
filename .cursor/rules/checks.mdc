@@ -1,0 +1,21 @@
+---
+description: Basic checks before a DermaMNIST pipeline change is done
+alwaysApply: true
+---
+
+# Basic checks
+
+Run both before finishing a change:
+
+```text
+uv run ruff check src tests
+uv run pytest
+```
+
+- The stage that writes the modeling table returns only a TensorDict that has passed `ModelingContract.validate`.
+- A new or renamed column is added to `model_contract.yaml` and to the stage that produces it in the same change.
+- Tests MUST cover contract rejection, engineered pixels, and the tune, train, and eval reports in the reporting rule. Skip tests that only call a private helper.
+- Stage 01 downloads the DermaMNIST npz. There is no database and no `queries/` extract. Do not add a second way to fetch the same table.
+- Use the DVC remote already named in `.dvc/config`. A demo repo keeps that remote on a local directory.
+- `CNN.load` uses the local checkpoint when `models/checkpoints/derma_mlp.pt` is present, and otherwise reads the same path from that DVC remote, cached by md5. An `s3://` URL needs `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+- `make dvc-push` runs `dvc push` with variables from `.env`.

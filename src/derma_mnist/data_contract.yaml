@@ -1,0 +1,39 @@
+version: 1
+query: https://zenodo.org/records/10519652/files/dermamnist.npz
+
+columns:
+
+  image_id:
+    dtype: integer
+    nullable: false
+    sources: ["image_id"]
+    transform:
+      - num: to_int
+
+  label:
+    dtype: integer
+    nullable: false
+    sources: ["label"]
+    transform:
+      - num: to_int
+
+  derma_split:
+    dtype: string
+    nullable: false
+    sources: ["derma_split"]
+    values: ["train", "val", "test"]
+
+  label_name:
+    dtype: string
+    nullable: false
+    sources: ["label"]
+    values:
+      - "0": actinic keratoses and intraepithelial carcinoma
+      - "1": basal cell carcinoma
+      - "2": benign keratosis-like lesions
+      - "3": dermatofibroma
+      - "4": melanoma
+      - "5": melanocytic nevi
+      - "6": vascular lesions
+    transform:
+      - map: ${label_name.values}
