@@ -502,9 +502,9 @@ def test_generating_benchmark_writes_corruption_npz(tmp_path: Path):
     from generator import NAMES
     from generator.benchmark import write
 
-    images = np.zeros((2, 28, 28, 3), dtype=np.uint8)
+    images = np.zeros((5, 28, 28, 3), dtype=np.uint8)
     images[0] = 255
-    labels = np.array([1, 2], dtype=np.int64)
+    labels = np.arange(1, 6, dtype=np.int64)
     source = tmp_path / "clean.npz"
     np.savez(
         source,
@@ -519,11 +519,18 @@ def test_generating_benchmark_writes_corruption_npz(tmp_path: Path):
     written = write(source, out, severities=(1,), seed=0)
     assert [path.stem for path in written] == list(NAMES)
     with np.load(out / "brightness_down.npz") as blob:
-        assert blob["test_images"].shape == (2, 28, 28, 3)
+        assert blob["test_images"].shape == (5, 28, 28, 3)
         assert blob["test_images"].dtype == np.uint8
         assert set(blob.files) == {"test_images", "test_labels"}
         assert np.array_equal(blob["test_labels"], labels)
         assert int(blob["test_images"][0].mean()) < 255
+    for name in NAMES:
+        grid_path = out / f"{name}.png"
+        assert grid_path.read_bytes().startswith(b"\x89PNG")
+        grid = plt.imread(grid_path)
+        assert grid.ndim == 3
+        assert grid.shape[1] > grid.shape[0]
+        assert float(grid.std()) > 0.01
     script = (ROOT / "scripts" / "generating_benchmark.py").read_text(encoding="utf-8")
     assert "generating_benchmark" in script
     assert 'sides=("test",)' in script

@@ -51,4 +51,4 @@ uv run pytest
 uv run dvc repro
 ```
 
-`scripts/pull_dermamnist.py` downloads `dermamnist.npz` into `.cache/dermamnist` and writes `data/raw_images.parquet` and `data/raw_images.npy`. `make get-data` uses that same file. `scripts/generating_benchmark.py` builds the 15 corruption npz files from the cached 28×28 images and writes `data/pull_benchmark/dermamnist/<corruption>.npz`. `notebooks/dermamnist_cnn.ipynb` walks through the network. Open it from the repo root after `uv sync`.
+`scripts/pull_dermamnist.py` downloads `dermamnist.npz` into `.cache/dermamnist` and writes `data/raw_images.parquet` and `data/raw_images.npy`. `make get-data` uses that same file. `scripts/generating_benchmark.py` builds the 15 corruption npz files from the cached 28×28 images and writes `data/pull_benchmark/dermamnist/<corruption>.npz` plus a five-cell example grid `<corruption>.png`. `notebooks/dermamnist_cnn.ipynb` walks through the network. Open it from the repo root after `uv sync`.

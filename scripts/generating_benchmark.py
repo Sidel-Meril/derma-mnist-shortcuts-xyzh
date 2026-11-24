@@ -2,7 +2,8 @@
 
 The clean 28x28 npz comes from ``01_get_data.download``. Each corruption is
 applied to the test split at severities 1..5 and saved under
-``data/pull_benchmark/dermamnist``.
+``data/pull_benchmark/dermamnist``. Each corruption also gets a five-cell
+example PNG.
 
 Usage::
 
