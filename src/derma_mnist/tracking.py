@@ -1,11 +1,20 @@
-"""Weights & Biases tracking shared by tune, train, and eval."""
+"""Weights & Biases tracking shared by tune, train, and eval.
+
+One ``dvc repro`` is one run. Each stage is its own process, so the first stage
+starts the run and the later stages resume it. The id is kept in ``wandb/``
+next to the process that launched ``dvc repro``.
+"""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from pathlib import Path
 
+import psutil
 import wandb
+
+from derma_mnist.config import project_root
 
 ENTITY = "sidel-meril-sidel-meril"
 PROJECT = "derma-mnist-shortcuts"
@@ -31,15 +40,111 @@ def run_config(
     return config
 
 
+def _state_path() -> Path:
+    return project_root() / "wandb" / "dvc_repro.json"
+
+
+def _command(process: psutil.Process) -> str:
+    try:
+        return " ".join(process.cmdline()).lower()
+    except (psutil.Error, OSError):
+        return ""
+
+
+def _created(process: psutil.Process) -> str:
+    try:
+        return f"{process.create_time():.3f}"
+    except (psutil.Error, OSError):
+        return "0"
+
+
+def _parent(process: psutil.Process) -> psutil.Process | None:
+    try:
+        return process.parent()
+    except (psutil.Error, OSError):
+        return None
+
+
+def _session_key() -> str:
+    """Identity of this ``dvc repro``. A stage run by hand uses its own process."""
+    process = psutil.Process()
+    seen: set[int] = set()
+    current: psutil.Process | None = process
+    while current is not None and current.pid not in seen:
+        seen.add(current.pid)
+        command = _command(current)
+        if "dvc" in command and "repro" in command:
+            return f"dvc-{current.pid}-{_created(current)}"
+        current = _parent(current)
+    return f"proc-{process.pid}-{_created(process)}"
+
+
+def _read_state() -> dict[str, object] | None:
+    path = _state_path()
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return payload
+
+
+def _chart_paths(state: dict[str, object] | None) -> dict[str, str]:
+    if state is None or not isinstance(state.get("charts"), dict):
+        return {}
+    stored = state["charts"]
+    return {str(key): str(value) for key, value in stored.items()}
+
+
+def _write_state(
+    key: str,
+    run_id: str,
+    stages: list[str],
+    charts: dict[str, str] | None = None,
+) -> None:
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"key": key, "run_id": run_id, "stages": stages, "charts": charts or {}}
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
 def start(job: str, config: Mapping[str, object]) -> wandb.Run:
-    """Start a run in the DermaMNIST project. A later stage finishes the previous one."""
-    return wandb.init(
-        entity=ENTITY,
-        project=PROJECT,
-        job_type=job,
-        config=dict(config),
-        reinit="finish_previous",
+    """Resume this ``dvc repro`` run, or start it on the first stage."""
+    key = _session_key()
+    state = _read_state()
+    run_id = state.get("run_id") if state is not None else None
+    resumed = (
+        state is not None
+        and state.get("key") == key
+        and isinstance(run_id, str)
+        and run_id != ""
     )
+    settings: dict[str, object] = {
+        "entity": ENTITY,
+        "project": PROJECT,
+        "config": dict(config),
+        "allow_val_change": True,
+        "reinit": "finish_previous",
+    }
+    if resumed:
+        settings["id"] = run_id
+        settings["resume"] = "allow"
+    else:
+        settings["job_type"] = "dvc"
+    run = wandb.init(**settings)
+    stages: list[str] = []
+    if resumed and isinstance(state.get("stages"), list):
+        stages = [str(item) for item in state["stages"]]
+    if job not in stages:
+        stages.append(job)
+    charts = _chart_paths(state) if resumed else {}
+    if isinstance(run.id, str) and run.id:
+        _write_state(key, run.id, stages, charts)
+    run.config.update({"stages": stages}, allow_val_change=True)
+    return run
 
 
 def log_metrics(run: wandb.Run, metrics: Mapping[str, object], *, prefix: str = "") -> None:
@@ -88,13 +193,29 @@ def log_history(run: wandb.Run, history: Mapping[str, list[float]]) -> None:
 
 
 def log_charts(run: wandb.Run, charts: Mapping[str, Path]) -> None:
-    """Log PNG charts as images and HTML charts as HTML."""
-    payload: dict[str, wandb.Image | wandb.Html] = {}
+    """Log charts. Every PNG from this repro is repeated so the latest step shows them."""
+    state = _read_state()
+    saved = _chart_paths(state)
     for name, path in charts.items():
+        saved[str(name)] = str(path)
+    if (
+        state is not None
+        and isinstance(state.get("key"), str)
+        and isinstance(state.get("run_id"), str)
+    ):
+        stages_raw = state.get("stages")
+        stages = [str(item) for item in stages_raw] if isinstance(stages_raw, list) else []
+        _write_state(state["key"], state["run_id"], stages, saved)
+    payload: dict[str, wandb.Image | wandb.Html] = {}
+    for name, raw in saved.items():
+        path = Path(raw)
+        if not path.is_file():
+            continue
         if path.suffix.lower() == ".html":
-            payload[name] = wandb.Html(path)
-        else:
-            payload[name] = wandb.Image(str(path))
+            if name in charts:
+                payload[name] = wandb.Html(path)
+            continue
+        payload[name] = wandb.Image(str(path))
     if payload:
         run.log(payload)
 

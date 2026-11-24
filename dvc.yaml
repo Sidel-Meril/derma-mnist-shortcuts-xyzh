@@ -57,6 +57,7 @@ stages:
       --slice reports/plots/parameter_slice.html
     deps:
       - src/derma_mnist/04_tune.py
+      - src/derma_mnist/tracking.py
       - src/derma_mnist/model.py
       - src/derma_mnist/model_contract.py
       - src/derma_mnist/model_contract.yaml
@@ -84,6 +85,7 @@ stages:
       --f1-plot reports/plots/f1.png
     deps:
       - src/derma_mnist/05_train.py
+      - src/derma_mnist/tracking.py
       - src/derma_mnist/model.py
       - src/derma_mnist/model_contract.py
       - src/derma_mnist/model_contract.yaml
@@ -127,6 +129,7 @@ stages:
       --typical-errors-val reports/plots/typical_errors_val.png
     deps:
       - src/derma_mnist/06_eval.py
+      - src/derma_mnist/tracking.py
       - src/derma_mnist/model.py
       - src/derma_mnist/model_contract.py
       - src/derma_mnist/model_contract.yaml
@@ -171,6 +174,7 @@ stages:
       --majority reports/plots/grad_cam_majority.png
     deps:
       - src/derma_mnist/06_eval_grad_cam.py
+      - src/derma_mnist/tracking.py
       - src/derma_mnist/model.py
       - src/derma_mnist/model_contract.py
       - src/derma_mnist/model_contract.yaml
@@ -204,6 +208,7 @@ stages:
       --flips-report reports/benchmark/flips_report.json
     deps:
       - src/derma_mnist/07_benchmark.py
+      - src/derma_mnist/tracking.py
       - src/derma_mnist/model.py
       - src/derma_mnist/model_contract.py
       - src/derma_mnist/model_contract.yaml

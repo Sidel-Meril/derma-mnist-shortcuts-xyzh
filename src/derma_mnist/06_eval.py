@@ -675,11 +675,11 @@ def run(
             log_charts(
                 tracked,
                 {
-                    f"charts/{name}/confusion_matrix": raw_path,
-                    f"charts/{name}/confusion_matrix_pred_norm": norm_path,
-                    f"charts/{name}/roc_curve": roc_path,
-                    f"charts/{name}/precision_recall": pr_path,
-                    f"charts/{name}/typical_errors": errors_path,
+                    f"charts/confusion_matrix_{name}": raw_path,
+                    f"charts/confusion_matrix_pred_norm_{name}": norm_path,
+                    f"charts/roc_curve_{name}": roc_path,
+                    f"charts/precision_recall_{name}": pr_path,
+                    f"charts/typical_errors_{name}": errors_path,
                 },
             )
             print(
