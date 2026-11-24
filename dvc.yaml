@@ -65,7 +65,8 @@ stages:
       - data/pixels.npy
       - data/split.json
     outs:
-      - reports/best_params.json
+      - reports/best_params.json:
+            cache: false
       # - reports/derma_mlp.db
       - reports/plots/optimization_history.html
       - reports/plots/param_importances.html

@@ -5,7 +5,8 @@ ReLU, dropout, and a 2x2 pool. A final linear layer emits 7 logits. Channel
 width halves at each extra layer, so two layers at width 512 are 3-512-256,
 then a 7x7 map and 7 logits. Optuna chooses depth, width, dropout, learning
 rate, weight decay, and batch size. The loss is cross-entropy and the optimizer
-is Adam.
+is Adam. The train loader flips, randomly crops the inner frame, and shifts
+brightness. The eval loader keeps the stored pixels.
 
 ``CNN.load`` uses a local checkpoint when one is already on disk. Otherwise the
 latest fit is read from the DVC remote in ``.dvc/config`` with ``dvc.api.open``
@@ -25,9 +26,9 @@ import torch
 from dotenv import load_dotenv
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import DataLoader, Dataset, TensorDataset
 
-from derma_mnist.config import ROOT
+from derma_mnist.config import BRIGHTNESS_STD, IMAGE_BORDER, PIXEL_MEAN, PIXEL_STD, ROOT
 
 _MODEL_REPO = "https://github.com/Sidel-Meril/derma-mnist-shortcuts-xyzh.git"
 _MODEL_REMOTE = "demo"
@@ -300,6 +301,71 @@ def _tensor_dataset(features: np.ndarray, labels: np.ndarray) -> TensorDataset:
     return TensorDataset(pixels, targets)
 
 
+def _augment_image(image: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
+    """Flip, crop the inner frame, and shift brightness. ``image`` is CHW.
+
+    Each axis flips with probability 1/2. The crop drops ``IMAGE_BORDER``
+    pixels on every side, at a random offset, then resizes back to the stored
+    side. Brightness moves by a uniform draw inside ±``BRIGHTNESS_STD`` on the
+    0–255 scale. Those two sizes are the border and the brightness standard
+    deviation from ``notebooks/data_analysis.ipynb``.
+    """
+    if torch.rand((), generator=generator).item() < 0.5:
+        image = image.flip(-1)
+    if torch.rand((), generator=generator).item() < 0.5:
+        image = image.flip(-2)
+    height, width = int(image.shape[-2]), int(image.shape[-1])
+    margin_h = min(IMAGE_BORDER, (height - 1) // 2)
+    margin_w = min(IMAGE_BORDER, (width - 1) // 2)
+    if margin_h > 0 and margin_w > 0:
+        crop_h = height - 2 * margin_h
+        crop_w = width - 2 * margin_w
+        top = int(torch.randint(0, 2 * margin_h + 1, (), generator=generator).item())
+        left = int(torch.randint(0, 2 * margin_w + 1, (), generator=generator).item())
+        cropped = image[:, top : top + crop_h, left : left + crop_w]
+        image = F.interpolate(
+            cropped.unsqueeze(0),
+            size=(height, width),
+            mode="bilinear",
+            align_corners=False,
+        ).squeeze(0)
+    low = (0.0 - PIXEL_MEAN) / PIXEL_STD
+    high = (1.0 - PIXEL_MEAN) / PIXEL_STD
+    half = BRIGHTNESS_STD / 255.0 / PIXEL_STD
+    shift = (torch.rand((), generator=generator).item() * 2.0 - 1.0) * half
+    return (image + shift).clamp(low, high).contiguous()
+
+
+class _TrainPixels(Dataset):
+    """Train rows. ``augment`` is on while weights update and off while scoring."""
+
+    def __init__(
+        self,
+        features: np.ndarray,
+        labels: np.ndarray,
+        generator: torch.Generator,
+    ) -> None:
+        self.pixels = torch.from_numpy(np.ascontiguousarray(features))
+        self.targets = torch.from_numpy(np.ascontiguousarray(np.asarray(labels, dtype=np.int64)))
+        self.generator = generator
+        self.augment = True
+
+    def __len__(self) -> int:
+        return int(self.targets.shape[0])
+
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
+        image = self.pixels[index]
+        if self.augment:
+            image = _augment_image(image, self.generator)
+        return image, self.targets[index]
+
+
+def _set_train_augment(loader: DataLoader, enabled: bool) -> None:
+    dataset = loader.dataset
+    if isinstance(dataset, _TrainPixels):
+        dataset.augment = enabled
+
+
 def _image_side(in_features: int, channels: int = 3) -> int:
     """Side length of a square ``channels``-channel image with ``in_features`` pixels."""
     if channels < 1 or in_features % channels != 0:
@@ -374,14 +440,18 @@ class CNN(nn.Module):
         batch_size: int,
         seed: int,
     ) -> tuple[DataLoader, DataLoader]:
-        """Shuffled train loader and an ordered eval loader."""
+        """Shuffled train loader and an ordered eval loader.
+
+        Train rows are flipped, randomly cropped to the inner frame, and
+        brightness-shifted. Eval rows are the stored pixels.
+        """
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")
         generator = torch.Generator()
         generator.manual_seed(seed)
         loader_kwargs = {"pin_memory": True} if training_device().type == "cuda" else {}
         train_loader = DataLoader(
-            _tensor_dataset(train_x, train_y),
+            _TrainPixels(train_x, train_y, generator),
             batch_size=batch_size,
             shuffle=True,
             generator=generator,
@@ -450,7 +520,8 @@ class CNN(nn.Module):
         cross-entropy and is minimized. ``accuracy_micro`` is the eval micro
         accuracy and is maximized. Accuracy and F1 stay on the history and do
         not choose the stopping epoch. With ``record_scores``, macro and micro
-        accuracy and F1 are scored in eval mode on both loaders.
+        accuracy and F1 are scored in eval mode on both loaders. That score uses
+        the stored train pixels; augmentation stays on only while weights update.
         """
         if epochs < 1:
             raise ValueError("epochs must be at least 1")
@@ -482,6 +553,7 @@ class CNN(nn.Module):
         stale = 0
         for _epoch in range(epochs):
             self.train()
+            _set_train_augment(train_loader, True)
             total = 0.0
             seen = 0
             for batch_x, batch_y in train_loader:
@@ -494,6 +566,7 @@ class CNN(nn.Module):
                 total += float(loss.detach().cpu()) * len(batch_y)
                 seen += len(batch_y)
             history["train"].append(total / seen)
+            _set_train_augment(train_loader, False)
             eval_scores: dict[str, float | None] | None = None
             if record_scores or monitor == "accuracy_micro":
                 if record_scores:
