@@ -47,7 +47,7 @@ benchmark:
 		--flips-report reports/benchmark/flips_report.json
 
 dvc-repro:
-	uv run dvc repro
+	uv run dvc repro --downstream --force engineer
 
 dvc-push:
 	uv run --env-file .env dvc push

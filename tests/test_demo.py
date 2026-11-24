@@ -152,6 +152,34 @@ def test_cnn_builds_loaders(tmp_path: Path):
     assert np.array_equal(test_y.numpy(), labels[test_rows[:taken]])
 
 
+def test_train_loader_augments_pixels_and_eval_loader_does_not():
+    features = np.zeros((4, 3, 28, 28), dtype=np.float32)
+    features[0, :, 0, 0] = 1.0
+    labels = np.arange(4, dtype=np.int64)
+    train_loader, eval_loader = CNN.data_loaders(
+        features,
+        labels,
+        features,
+        labels,
+        batch_size=4,
+        seed=7,
+    )
+    eval_x, eval_y = next(iter(eval_loader))
+    train_x, train_y = next(iter(train_loader))
+    ordered = features[train_y.numpy()]
+    assert tuple(eval_x.shape) == (4, 3, 28, 28)
+    assert tuple(train_x.shape) == (4, 3, 28, 28)
+    assert np.allclose(eval_x.numpy(), features)
+    assert np.array_equal(eval_y.numpy(), labels)
+    assert torch.isfinite(train_x).all()
+    assert float(train_x.min()) >= -1.0
+    assert float(train_x.max()) <= 1.0
+    assert not np.allclose(train_x.numpy(), ordered)
+    train_loader.dataset.augment = False
+    clean_x, clean_y = next(iter(train_loader))
+    assert np.allclose(clean_x.numpy(), features[clean_y.numpy()])
+
+
 def test_holdout_roundtrip(tmp_path: Path):
     raw_path, images_path = _write_raw(tmp_path, _sample())
     data_path = tmp_path / "images.parquet"
