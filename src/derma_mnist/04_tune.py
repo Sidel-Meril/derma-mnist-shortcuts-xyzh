@@ -48,6 +48,7 @@ from sklearn.model_selection import StratifiedKFold
 from derma_mnist.config import EARLY_STOPPING_PATIENCE, MODELING_CONTRACT_PATH, RANDOM_SEED
 from derma_mnist.model import CNN, classification_scores, training_device
 from derma_mnist.model_contract import ModelingContract
+from derma_mnist.tracking import log_charts, log_metrics, run_config, start
 
 
 def _sqlite_url(path: Path) -> str:
@@ -177,6 +178,28 @@ def run(
         f"tuned val_inv_weight_f1={payload['val_inv_weight_f1']:.3f} -> {out_path}; "
         f"trials -> {storage_path}"
     )
+    with start(
+        "tune",
+        run_config(
+            params,
+            epochs=epochs,
+            n_trials=n_trials,
+            n_splits=n_splits,
+            patience=patience,
+            val_inv_weight_f1=val_inv_weight_f1,
+        ),
+    ) as tracked:
+        log_metrics(tracked, {"val_inv_weight_f1": val_inv_weight_f1})
+        log_metrics(tracked, dict(params), prefix="best_params")
+        log_charts(
+            tracked,
+            {
+                "charts/optimization_history": history_path,
+                "charts/param_importances": importances_path,
+                "charts/parallel_coordinate": parallel_path,
+                "charts/parameter_slice": slice_path,
+            },
+        )
     return payload
 
 

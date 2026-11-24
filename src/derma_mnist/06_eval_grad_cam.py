@@ -33,6 +33,7 @@ from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 from derma_mnist.config import MODELING_CONTRACT_PATH, PIXEL_MEAN, PIXEL_STD
 from derma_mnist.model import CNN
 from derma_mnist.model_contract import ModelingContract
+from derma_mnist.tracking import log_charts, run_config, start
 
 
 def _class_name(contract: ModelingContract, label: int) -> str:
@@ -172,6 +173,11 @@ def run(
                 f"{name} | true: {actual} | predicted: {predicted}",
             )
             print(f"{name} -> {paths[name]}")
+    with start("eval_grad_cam", run_config(bundle["hparams"])) as tracked:
+        log_charts(
+            tracked,
+            {f"charts/grad_cam_{name}": path for name, path in paths.items()},
+        )
     return paths
 
 

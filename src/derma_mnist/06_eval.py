@@ -56,6 +56,7 @@ from sklearn.metrics import (
 from derma_mnist.config import MODELING_CONTRACT_PATH, PIXEL_MEAN, PIXEL_STD
 from derma_mnist.model import CNN, classification_scores
 from derma_mnist.model_contract import ModelingContract
+from derma_mnist.tracking import finish, log_charts, log_metrics, log_per_class, run_config, start
 
 _TYPICAL_LIMIT = 12
 
@@ -628,59 +629,75 @@ def run(
     model = bundle["model"]
     key_name = contract.key[0]
     keys_all = batch[key_name].detach().cpu().numpy()
-    for (
-        name,
-        idx,
-        metrics_path,
-        per_class_path,
-        raw_path,
-        norm_path,
-        roc_path,
-        pr_path,
-        errors_path,
-    ) in scored:
-        rows = np.asarray(idx, dtype=np.int64)
-        if rows.size == 0:
-            y_true = np.zeros(0, dtype=np.int64)
-            pred = np.zeros(0, dtype=np.int64)
-            proba = np.zeros((0, 1), dtype=np.float64)
-            features = np.zeros((0, *pixels.shape[1:]), dtype=np.float32)
-        else:
-            y_true = np.asarray(labels[rows], dtype=np.int64)
-            features = contract.feature_matrix(pixels, rows)
-            proba = model.predict_proba(features, batch_size)
-            pred = proba.argmax(axis=1).astype("int64")
-        metrics = _metrics(y_true, proba, pred, n_train, n_val, n_test)
-        per_class = _per_class_metrics(y_true, pred, contract)
-        _write(metrics_path, metrics)
-        _write(per_class_path, per_class)
-        _save_confusion(y_true, pred, raw_path, normalize=None)
-        _save_confusion(y_true, pred, norm_path, normalize="pred")
-        _save_roc_curve(y_true, proba, roc_path, contract)
-        _save_precision_recall(y_true, proba, pr_path, contract)
-        _save_typical_errors(
-            y_true,
-            pred,
-            proba,
-            keys_all[rows],
+    tracked = start("eval", run_config(hparams))
+    try:
+        for (
+            name,
+            idx,
+            metrics_path,
+            per_class_path,
+            raw_path,
+            norm_path,
+            roc_path,
+            pr_path,
             errors_path,
-            contract,
-            images=features if image else None,
-        )
-        print(
-            f"{name} accuracy_macro={metrics['accuracy_macro']:.3f} "
-            f"accuracy_micro={metrics['accuracy_micro']:.3f} "
-            f"roc_auc_macro={metrics['roc_auc_macro']} "
-            f"roc_auc_micro={metrics['roc_auc_micro']} -> {metrics_path}"
-        )
-        print(f"{name} per-class metrics -> {per_class_path}")
-        print(f"{name} counts -> {raw_path}")
-        print(f"{name} column-normalized -> {norm_path}")
-        print(f"{name} roc -> {roc_path}")
-        print(f"{name} precision-recall -> {pr_path}")
-        print(f"{name} typical errors -> {errors_path}")
-        written[name] = metrics
-    return written
+        ) in scored:
+            rows = np.asarray(idx, dtype=np.int64)
+            if rows.size == 0:
+                y_true = np.zeros(0, dtype=np.int64)
+                pred = np.zeros(0, dtype=np.int64)
+                proba = np.zeros((0, 1), dtype=np.float64)
+                features = np.zeros((0, *pixels.shape[1:]), dtype=np.float32)
+            else:
+                y_true = np.asarray(labels[rows], dtype=np.int64)
+                features = contract.feature_matrix(pixels, rows)
+                proba = model.predict_proba(features, batch_size)
+                pred = proba.argmax(axis=1).astype("int64")
+            metrics = _metrics(y_true, proba, pred, n_train, n_val, n_test)
+            per_class = _per_class_metrics(y_true, pred, contract)
+            _write(metrics_path, metrics)
+            _write(per_class_path, per_class)
+            _save_confusion(y_true, pred, raw_path, normalize=None)
+            _save_confusion(y_true, pred, norm_path, normalize="pred")
+            _save_roc_curve(y_true, proba, roc_path, contract)
+            _save_precision_recall(y_true, proba, pr_path, contract)
+            _save_typical_errors(
+                y_true,
+                pred,
+                proba,
+                keys_all[rows],
+                errors_path,
+                contract,
+                images=features if image else None,
+            )
+            log_metrics(tracked, metrics, prefix=name)
+            log_per_class(tracked, name, per_class)
+            log_charts(
+                tracked,
+                {
+                    f"charts/{name}/confusion_matrix": raw_path,
+                    f"charts/{name}/confusion_matrix_pred_norm": norm_path,
+                    f"charts/{name}/roc_curve": roc_path,
+                    f"charts/{name}/precision_recall": pr_path,
+                    f"charts/{name}/typical_errors": errors_path,
+                },
+            )
+            print(
+                f"{name} accuracy_macro={metrics['accuracy_macro']:.3f} "
+                f"accuracy_micro={metrics['accuracy_micro']:.3f} "
+                f"roc_auc_macro={metrics['roc_auc_macro']} "
+                f"roc_auc_micro={metrics['roc_auc_micro']} -> {metrics_path}"
+            )
+            print(f"{name} per-class metrics -> {per_class_path}")
+            print(f"{name} counts -> {raw_path}")
+            print(f"{name} column-normalized -> {norm_path}")
+            print(f"{name} roc -> {roc_path}")
+            print(f"{name} precision-recall -> {pr_path}")
+            print(f"{name} typical errors -> {errors_path}")
+            written[name] = metrics
+        return written
+    finally:
+        finish(tracked)
 
 
 def main(argv: list[str] | None = None) -> int:

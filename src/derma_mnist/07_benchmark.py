@@ -39,6 +39,7 @@ from torch.nn import functional as F
 from derma_mnist.config import MODELING_CONTRACT_PATH, PIXEL_MEAN, PIXEL_STD
 from derma_mnist.model import CNN
 from derma_mnist.model_contract import ModelingContract
+from derma_mnist.tracking import log_charts, run_config, start
 
 _LIMIT = 12
 _GROUPS = (("train", "train"), ("val", "train"), ("test", "test"))
@@ -96,6 +97,14 @@ def run(
         print(f"{group} flips={counts[group]} -> {path}")
     _write(flips_report_path, report)
     print(f"flips report -> {flips_report_path}")
+    with start("benchmark", run_config(bundle["hparams"])) as tracked:
+        log_charts(
+            tracked,
+            {
+                "charts/benchmark_typical_errors_train": typical_errors_train_path,
+                "charts/benchmark_typical_errors_test": typical_errors_test_path,
+            },
+        )
     return counts
 
 

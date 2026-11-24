@@ -26,6 +26,7 @@ import matplotlib.pyplot as plt
 from derma_mnist.config import EARLY_STOPPING_PATIENCE, MODELING_CONTRACT_PATH, RANDOM_SEED
 from derma_mnist.model import CNN, training_device
 from derma_mnist.model_contract import ModelingContract
+from derma_mnist.tracking import log_charts, log_history, run_config, start
 
 
 def _save_curve(
@@ -118,6 +119,16 @@ def run(
         f"trained {len(train_idx)} rows -> {model_path}; "
         f"loss -> {plot_path}; accuracy -> {accuracy_path}; f1 -> {f1_path}"
     )
+    with start("train", run_config(hparams, epochs=epochs, patience=patience)) as tracked:
+        log_history(tracked, history)
+        log_charts(
+            tracked,
+            {
+                "charts/loss": plot_path,
+                "charts/accuracy": accuracy_path,
+                "charts/f1": f1_path,
+            },
+        )
     return model_path
 
 
