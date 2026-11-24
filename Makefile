@@ -12,7 +12,7 @@
 #   04_tune       Optuna on train and test -> reports/best_params.json, reports/derma_mlp.db, tuning plots
 #   05_train      PyTorch CNN               -> models/checkpoints/derma_mlp.pt, reports/plots/loss.png, accuracy.png, f1.png
 #   06_eval       scores, per-class metrics, confusion, ROC and precision-recall curves, typical errors
-#   06_eval_grad_cam  test-split Grad-CAM   -> reports/plots/grad_cam_correct.png, incorrect, minority, majority
+#   06_eval_grad_cam  test-split Grad-CAM   -> reports/plots/grad_cam_correct.png, grad_cam_incorrect.png
 #   07_benchmark  DermaMNIST-C flips        -> reports/plots/benchmark_typical_errors_*.png, reports/benchmark/flips_report.json
 
 help:
@@ -34,9 +34,7 @@ eval-grad-cam:
 		--split data/split.json \
 		--model models/checkpoints/derma_mlp.pt \
 		--correct reports/plots/grad_cam_correct.png \
-		--incorrect reports/plots/grad_cam_incorrect.png \
-		--minority reports/plots/grad_cam_minority.png \
-		--majority reports/plots/grad_cam_majority.png
+		--incorrect reports/plots/grad_cam_incorrect.png
 
 benchmark:
 	uv run python src/derma_mnist/07_benchmark.py \

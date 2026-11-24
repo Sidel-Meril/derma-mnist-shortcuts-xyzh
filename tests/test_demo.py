@@ -581,8 +581,7 @@ def test_grad_cam_panels(tmp_path: Path):
         },
     )
     paths = {
-        name: tmp_path / f"grad_cam_{name}.png"
-        for name in ("correct", "incorrect", "minority", "majority")
+        name: tmp_path / f"grad_cam_{name}.png" for name in ("correct", "incorrect")
     }
     written = _stage("06_eval_grad_cam.py")["run"](
         data_path,
@@ -591,14 +590,14 @@ def test_grad_cam_panels(tmp_path: Path):
         model_path,
         paths["correct"],
         paths["incorrect"],
-        paths["minority"],
-        paths["majority"],
     )
     assert set(written) == set(paths)
-    for path in paths.values():
-        grid = plt.imread(path)
+    correct = plt.imread(paths["correct"])
+    incorrect = plt.imread(paths["incorrect"])
+    for grid in (correct, incorrect):
         assert grid.ndim == 3
         assert float(grid.std()) > 0.01
+    assert correct.shape[0] > incorrect.shape[0]
 
 
 def _tiny_hparams() -> dict[str, float | int]:

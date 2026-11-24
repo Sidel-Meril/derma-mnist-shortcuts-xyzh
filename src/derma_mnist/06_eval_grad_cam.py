@@ -1,20 +1,20 @@
-"""Stage 06b: Grad-CAM panels for four test-split examples.
+"""Stage 06b: Grad-CAM grids for correct and incorrect test predictions.
 
-The panels are a correct prediction, an incorrect prediction, a minority-class
-prediction, and a majority-class prediction. Minority and majority are the
-least and most common true labels on the test split. Each panel shows the
-original image, the Grad-CAM heatmap, and the heatmap overlay. The heatmap
-explains the predicted class from the last convolutional layer.
+Each grid holds a few test-split examples. A correct example is a row whose
+predicted label matches the true label. An incorrect example is a row whose
+predicted label does not. One row is kept per true/predicted pair, the pair
+that occurs most often first, and within a pair the row with the highest
+predicted-class probability. Each row shows the original image, the Grad-CAM
+heatmap, and the heatmap overlay. The heatmap explains the predicted class
+from the last convolutional layer.
 
 Usage::
 
     python src/derma_mnist/06_eval_grad_cam.py \
         --data data/images.parquet --pixels data/pixels.npy \
-        --split data/split.json --model models/checkpoints/derma_cnn.pt \
+        --split data/split.json --model models/checkpoints/derma_mlp.pt \
         --correct reports/plots/grad_cam_correct.png \
-        --incorrect reports/plots/grad_cam_incorrect.png \
-        --minority reports/plots/grad_cam_minority.png \
-        --majority reports/plots/grad_cam_majority.png
+        --incorrect reports/plots/grad_cam_incorrect.png
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ from derma_mnist.model import CNN
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, run_config, start
 
+_EXAMPLE_LIMIT = 4
+
 
 def _class_name(contract: ModelingContract, label: int) -> str:
     named = next(
@@ -53,35 +55,39 @@ def _class_name(contract: ModelingContract, label: int) -> str:
     return str(label)
 
 
-def _pick(mask: np.ndarray) -> int | None:
+def _select(
+    mask: np.ndarray,
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    proba: np.ndarray,
+) -> np.ndarray:
+    """One row per class pair: highest predicted-class probability, frequent pairs first."""
     hits = np.flatnonzero(mask)
     if hits.size == 0:
-        return None
-    return int(hits[0])
+        return np.asarray(hits, dtype=np.int64)
+    confidence = np.asarray(proba)[np.arange(len(y_pred)), y_pred]
+    ranked = hits[np.argsort(-confidence[hits], kind="mergesort")]
+    pairs = np.column_stack((y_true[ranked], y_pred[ranked]))
+    _, first, counts = np.unique(pairs, axis=0, return_index=True, return_counts=True)
+    chosen = ranked[first]
+    order = np.lexsort((chosen, -confidence[chosen], -counts.astype(np.float64)))
+    return chosen[order][:_EXAMPLE_LIMIT]
 
 
-def _examples(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, int]:
-    """First matching row for each panel. A missing predicted class falls back to the true class."""
-    counts = np.bincount(np.asarray(y_true, dtype=np.int64))
-    present = np.flatnonzero(counts)
-    if present.size == 0:
-        raise ValueError("test split has no labels")
-    majority = int(present[np.argmax(counts[present])])
-    minority = int(present[np.argmin(counts[present])])
+def _examples(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    proba: np.ndarray,
+) -> dict[str, np.ndarray]:
+    """A few correct rows and a few incorrect rows. An empty group is an error."""
     chosen = {
-        "correct": _pick(y_true == y_pred),
-        "incorrect": _pick(y_true != y_pred),
-        "minority": _pick(y_pred == minority),
-        "majority": _pick(y_pred == majority),
+        "correct": _select(y_true == y_pred, y_true, y_pred, proba),
+        "incorrect": _select(y_true != y_pred, y_true, y_pred, proba),
     }
-    if chosen["minority"] is None:
-        chosen["minority"] = _pick(y_true == minority)
-    if chosen["majority"] is None:
-        chosen["majority"] = _pick(y_true == majority)
-    missing = [name for name, index in chosen.items() if index is None]
+    missing = [name for name, index in chosen.items() if index.size == 0]
     if missing:
         raise ValueError(f"test split has no {', '.join(missing)} example")
-    return {name: int(index) for name, index in chosen.items() if index is not None}
+    return chosen
 
 
 def _rgb(image: np.ndarray) -> np.ndarray:
@@ -93,26 +99,31 @@ def _rgb(image: np.ndarray) -> np.ndarray:
     return np.transpose(shown, (1, 2, 0))
 
 
-def _save_panel(
-    rgb: np.ndarray,
-    heatmap: np.ndarray,
-    overlay: np.ndarray,
+def _save_grid(
+    panels: list[tuple[np.ndarray, np.ndarray, np.ndarray, str]],
     path: Path,
-    title: str,
+    heading: str,
 ) -> None:
     plt.switch_backend("Agg")
     path.parent.mkdir(parents=True, exist_ok=True)
-    figure, axes = plt.subplots(1, 3, figsize=(12, 4))
-    axes[0].imshow(rgb)
-    axes[0].set_title("Original image")
-    axes[1].imshow(heatmap, cmap="jet")
-    axes[1].set_title("Grad-CAM")
-    axes[2].imshow(overlay)
-    axes[2].set_title("Heatmap overlay")
-    figure.suptitle(title)
-    for axis in axes:
-        axis.axis("off")
+    count = len(panels)
+    figure, axes = plt.subplots(count, 3, figsize=(12, 3.6 * count), squeeze=False)
+    figure.suptitle(heading)
+    for row, (rgb, heatmap, overlay, title) in enumerate(panels):
+        axes[row, 0].imshow(rgb)
+        axes[row, 0].set_title("Original image")
+        axes[row, 1].imshow(heatmap, cmap="jet")
+        axes[row, 1].set_title("Grad-CAM")
+        axes[row, 2].imshow(overlay)
+        axes[row, 2].set_title("Heatmap overlay")
+        axes[row, 1].set_xlabel(title)
+        for axis in axes[row]:
+            axis.set_xticks([])
+            axis.set_yticks([])
+            for spine in axis.spines.values():
+                spine.set_visible(False)
     figure.tight_layout()
+    figure.subplots_adjust(top=0.88 if count == 1 else 0.94)
     figure.savefig(path, dpi=120, bbox_inches="tight")
     plt.close(figure)
 
@@ -124,10 +135,8 @@ def run(
     model_path: Path,
     correct_path: Path,
     incorrect_path: Path,
-    minority_path: Path,
-    majority_path: Path,
 ) -> dict[str, Path]:
-    """Score the test split and write one three-panel Grad-CAM figure per example."""
+    """Score the test split and write a Grad-CAM grid for correct and incorrect rows."""
     contract = ModelingContract.load(MODELING_CONTRACT_PATH)
     batch, pixels = contract.read(data_path, pixels_path)
     split = json.loads(split_path.read_text(encoding="utf-8"))
@@ -145,34 +154,36 @@ def run(
     proba = model.predict_proba(features, int(bundle["hparams"]["batch_size"]))
     y_true = labels[rows]
     y_pred = proba.argmax(axis=1).astype(np.int64, copy=False)
-    chosen = _examples(y_true, y_pred)
-    paths = {
-        "correct": correct_path,
-        "incorrect": incorrect_path,
-        "minority": minority_path,
-        "majority": majority_path,
+    chosen = _examples(y_true, y_pred, proba)
+    paths = {"correct": correct_path, "incorrect": incorrect_path}
+    headings = {
+        "correct": "Correct predictions",
+        "incorrect": "Incorrect predictions",
     }
     model.eval()
     with GradCAM(model=model, target_layers=[model.hidden[-1]]) as cam:
-        for name, index in chosen.items():
-            image = np.ascontiguousarray(features[index], dtype=np.float32)
-            tensor = torch.from_numpy(image).unsqueeze(0)
-            heatmap = cam(
-                input_tensor=tensor,
-                targets=[ClassifierOutputTarget(int(y_pred[index]))],
-            )[0]
-            rgb = _rgb(image)
-            overlay = show_cam_on_image(rgb, heatmap, use_rgb=True)
-            actual = _class_name(contract, int(y_true[index]))
-            predicted = _class_name(contract, int(y_pred[index]))
-            _save_panel(
-                rgb,
-                heatmap,
-                overlay,
-                paths[name],
-                f"{name} | true: {actual} | predicted: {predicted}",
-            )
-            print(f"{name} -> {paths[name]}")
+        for name, indices in chosen.items():
+            panels: list[tuple[np.ndarray, np.ndarray, np.ndarray, str]] = []
+            for index in indices.tolist():
+                image = np.ascontiguousarray(features[index], dtype=np.float32)
+                tensor = torch.from_numpy(image).unsqueeze(0)
+                heatmap = cam(
+                    input_tensor=tensor,
+                    targets=[ClassifierOutputTarget(int(y_pred[index]))],
+                )[0]
+                rgb = _rgb(image)
+                actual = _class_name(contract, int(y_true[index]))
+                predicted = _class_name(contract, int(y_pred[index]))
+                panels.append(
+                    (
+                        rgb,
+                        heatmap,
+                        show_cam_on_image(rgb, heatmap, use_rgb=True),
+                        f"{actual}\n→ {predicted}",
+                    )
+                )
+            _save_grid(panels, paths[name], headings[name])
+            print(f"{name} -> {paths[name]} ({len(panels)} examples)")
     with start("eval_grad_cam", run_config(bundle["hparams"])) as tracked:
         log_charts(
             tracked,
@@ -189,8 +200,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--correct", type=Path, required=True)
     parser.add_argument("--incorrect", type=Path, required=True)
-    parser.add_argument("--minority", type=Path, required=True)
-    parser.add_argument("--majority", type=Path, required=True)
     args = parser.parse_args(argv)
     run(
         args.data,
@@ -199,8 +208,6 @@ def main(argv: list[str] | None = None) -> int:
         args.model,
         args.correct,
         args.incorrect,
-        args.minority,
-        args.majority,
     )
     return 0
 

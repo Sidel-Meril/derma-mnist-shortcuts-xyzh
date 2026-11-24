@@ -171,8 +171,6 @@ stages:
       --model models/checkpoints/derma_mlp.pt
       --correct reports/plots/grad_cam_correct.png
       --incorrect reports/plots/grad_cam_incorrect.png
-      --minority reports/plots/grad_cam_minority.png
-      --majority reports/plots/grad_cam_majority.png
     deps:
       - src/derma_mnist/06_eval_grad_cam.py
       - src/derma_mnist/tracking.py
@@ -186,8 +184,6 @@ stages:
     outs:
       - reports/plots/grad_cam_correct.png
       - reports/plots/grad_cam_incorrect.png
-      - reports/plots/grad_cam_minority.png
-      - reports/plots/grad_cam_majority.png
 
   generate_benchmark:
     cmd: uv run python scripts/generating_benchmark.py --out data/pull_benchmark/dermamnist

@@ -15,7 +15,7 @@ Pixels are scaled with mean 0.5 and standard deviation 0.5. Two hidden layers at
 04 tune         Optuna on stratified cross-validation of train and test
 05 train        Adam and cross-entropy on the train split only; curves at reports/plots/loss.png, accuracy.png, and f1.png
 06 eval         train, test, and val macro and micro accuracy and ROC AUC, and confusion matrices
-06 grad-cam     test-split original, Grad-CAM, and overlay for correct, incorrect, minority, and majority
+06 grad-cam     test-split original, Grad-CAM, and overlay for a few correct and incorrect predictions
 ```
 
 Nothing connects to a database. The npz holds 7,007 train, 1,003 validation, and 2,005 test images. Stage 03 keeps those three sides separate. Tuning cross-validates train and test and does not read val. DVC remote `demo` is the local directory `dvc-remote/`. It is not an S3 bucket.

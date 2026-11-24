@@ -339,8 +339,7 @@ stages:
   eval_grad_cam:
     cmd: "uv run python src/derma_mnist/06_eval_grad_cam.py --data data/images.parquet
       --pixels data/pixels.npy --split data/split.json --model models/checkpoints/derma_mlp.pt
-      --correct reports/plots/grad_cam_correct.png --incorrect reports/plots/grad_cam_incorrect.png
-      --minority reports/plots/grad_cam_minority.png --majority reports/plots/grad_cam_majority.png\n"
+      --correct reports/plots/grad_cam_correct.png --incorrect reports/plots/grad_cam_incorrect.png\n"
     deps:
     - path: data/images.parquet
       hash: md5
@@ -360,12 +359,12 @@ stages:
       size: 1387821
     - path: src/derma_mnist/06_eval_grad_cam.py
       hash: md5
-      md5: a3266aa58a090b6bf79eaca28322e82c
-      size: 7633
+      md5: 8b5fb34f13bd2f041e4ee9a52de06ed5
+      size: 8188
     - path: src/derma_mnist/model.py
       hash: md5
-      md5: 98e93856980dd9fb9b8b590c58e85326
-      size: 30561
+      md5: d466fadb177cfc18f7b5657f8fd57fc8
+      size: 31379
     - path: src/derma_mnist/model_contract.py
       hash: md5
       md5: 1409340f885401c00f0e3bcff5ccfd4f
@@ -381,20 +380,12 @@ stages:
     outs:
     - path: reports/plots/grad_cam_correct.png
       hash: md5
-      md5: 7708c99d48c89064fa81f3e209628500
-      size: 24055
+      md5: 7d17dd0c6136ab4a80695ead2ff1ab55
+      size: 98914
     - path: reports/plots/grad_cam_incorrect.png
       hash: md5
-      md5: f8af1fe4383af2ee45547c5f59e9833e
-      size: 25504
-    - path: reports/plots/grad_cam_majority.png
-      hash: md5
-      md5: 970ad93083c7cfece968b117b1f0b7b4
-      size: 23714
-    - path: reports/plots/grad_cam_minority.png
-      hash: md5
-      md5: 23a4118907063749355730c2306d3bdb
-      size: 25720
+      md5: f8035c9fb7db72c1663bfb878bbda8bd
+      size: 92038
   generate_benchmark:
     cmd: uv run python scripts/generating_benchmark.py --out 
       data/pull_benchmark/dermamnist
