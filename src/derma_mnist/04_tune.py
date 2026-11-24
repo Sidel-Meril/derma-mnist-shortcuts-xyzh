@@ -86,10 +86,10 @@ def run(
     importances_path: Path,
     parallel_path: Path,
     slice_path: Path,
-    n_trials: int = 1,
-    epochs: int = 2,
+    n_trials: int = 10,
+    epochs: int = 10,
     patience: int = EARLY_STOPPING_PATIENCE,
-    n_splits: int = 5,
+    n_splits: int = 3,
 ) -> dict[str, object]:
     if n_trials < 1:
         raise ValueError("n_trials must be at least 1")
