@@ -15,6 +15,7 @@ import pytest
 import torch
 from optuna.exceptions import TrialPruned
 from torch.utils.data import DataLoader
+from torchvision.models import resnet18
 
 import derma_mnist.model as model_lib
 from derma_mnist.config import (
@@ -24,7 +25,7 @@ from derma_mnist.config import (
     project_root,
 )
 from derma_mnist.data_contract import DataContract
-from derma_mnist.model import CNN
+from derma_mnist.model import CNN, ResNet18
 from derma_mnist.model_contract import ModelingContract
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -178,6 +179,47 @@ def test_train_loader_augments_pixels_and_eval_loader_does_not():
     train_loader.dataset.augment = False
     clean_x, clean_y = next(iter(train_loader))
     assert np.allclose(clean_x.numpy(), features[clean_y.numpy()])
+
+
+def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.MonkeyPatch):
+    hparams = {**_tiny_hparams(), "in_features": 2352, "n_classes": 7}
+    model = ResNet18.from_hparams(hparams)
+    fresh = resnet18(weights=None)
+    assert isinstance(model, CNN)
+    assert model.backbone.fc.out_features == 7
+    assert model.backbone.fc.in_features == fresh.fc.in_features
+    assert not torch.equal(model.backbone.conv1.weight, fresh.conv1.weight)
+    assert all(param.requires_grad for param in model.parameters())
+    features = np.zeros((8, 3, 28, 28), dtype=np.float32)
+    labels = np.array([0, 1, 2, 3, 4, 5, 6, 0], dtype=np.int64)
+    train_loader, eval_loader = model.data_loaders(
+        features,
+        labels,
+        features,
+        labels,
+        batch_size=4,
+        seed=0,
+    )
+    batch_x, _batch_y = next(iter(eval_loader))
+    assert tuple(batch_x.shape) == (4, 3, 28, 28)
+    assert tuple(model(batch_x).shape) == (4, 7)
+    stem = model.backbone.conv1.weight.detach().clone()
+    head = model.backbone.fc.weight.detach().clone()
+    opened: dict[str, torch.Tensor] = {}
+    real_adam = model_lib.torch.optim.Adam
+
+    def recording_adam(params, lr: float, weight_decay: float):
+        opened["conv1"] = model.backbone.conv1.weight.detach().cpu().clone()
+        opened["fc"] = model.backbone.fc.weight.detach().cpu().clone()
+        return real_adam(params, lr=lr, weight_decay=weight_decay)
+
+    monkeypatch.setattr(model_lib.torch.optim, "Adam", recording_adam)
+    history = model.fit_from_dataset(train_loader, eval_loader, hparams, epochs=1, seed=0)
+    assert len(history["train"]) == 1
+    assert torch.equal(opened["conv1"], stem)
+    assert not torch.equal(opened["fc"], head)
+    assert not torch.equal(model.backbone.conv1.weight.detach().cpu(), opened["conv1"])
+    assert not torch.equal(model.backbone.fc.weight.detach().cpu(), opened["fc"])
 
 
 def test_holdout_roundtrip(tmp_path: Path):
@@ -745,7 +787,79 @@ def test_without_patience_the_epoch_budget_runs_in_full():
     assert len(history["eval"]) == 3
 
 
-def test_tune_fold_stops_on_loss(monkeypatch: pytest.MonkeyPatch):
+class _StopTune(Exception):
+    def __init__(self, objective: object) -> None:
+        self.objective = objective
+
+
+class _SuggestTrial:
+    def __init__(self, *, prune: bool) -> None:
+        self.number = 0
+        self.prune = prune
+        self.reported: list[tuple[float, int]] = []
+        self.attrs: dict[str, float] = {}
+
+    def suggest_int(self, name: str, low: int, high: int) -> int:
+        del name, high
+        return low
+
+    def suggest_float(
+        self,
+        name: str,
+        low: float,
+        high: float,
+        step: float | None = None,
+        log: bool = False,
+    ) -> float:
+        del name, high, step, log
+        return low
+
+    def suggest_categorical(self, name: str, choices: list[int]) -> int:
+        del name
+        return choices[0]
+
+    def report(self, value: float, step: int) -> None:
+        self.reported.append((float(value), step))
+
+    def should_prune(self) -> bool:
+        return self.prune
+
+    def set_user_attr(self, key: str, value: float) -> None:
+        self.attrs[key] = value
+
+
+def _tune_objective(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    raw_path, images_path = _write_raw(tmp_path, _sample(n_per_class=2))
+    data_path = tmp_path / "images.parquet"
+    pixels_path = tmp_path / "pixels.npy"
+    _stage("02_engineer.py")["run"](raw_path, images_path, data_path, pixels_path)
+    _stage("03_split.py")["run"](data_path, tmp_path / "split.json", test_size=0.5)
+
+    def grab(self, func, *args, **kwargs):
+        del self, args, kwargs
+        raise _StopTune(func)
+
+    monkeypatch.setattr(optuna.Study, "optimize", grab)
+    with pytest.raises(_StopTune) as caught:
+        _stage("04_tune.py")["run"](
+            data_path,
+            pixels_path,
+            tmp_path / "split.json",
+            tmp_path / "best_params.json",
+            storage_path=tmp_path / "derma_cnn.db",
+            history_path=tmp_path / "optimization_history.html",
+            importances_path=tmp_path / "param_importances.html",
+            parallel_path=tmp_path / "parallel_coordinate.html",
+            slice_path=tmp_path / "parameter_slice.html",
+            n_trials=1,
+            epochs=4,
+            patience=2,
+            n_splits=2,
+        )
+    return caught.value.objective
+
+
+def test_tune_fold_stops_on_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     seen: dict[str, object] = {}
 
     def fake(
@@ -769,16 +883,9 @@ def test_tune_fold_stops_on_loss(monkeypatch: pytest.MonkeyPatch):
         return {"train": [0.0], "eval": [0.0]}
 
     monkeypatch.setattr(CNN, "fit_from_dataset", fake)
-    features = np.zeros((4, 3, 8, 8), dtype=np.float32)
-    labels = np.array([0, 0, 1, 1], dtype=np.int64)
-    score = _stage("04_tune.py")["_cross_val_inv_weight_f1"](
-        [(features, labels, features, labels)],
-        _tiny_hparams(),
-        epochs=4,
-        patience=2,
-        trial_number=0,
-        n_splits=2,
-    )
+    objective = _tune_objective(tmp_path, monkeypatch)
+    trial = _SuggestTrial(prune=False)
+    score = objective(trial)
     assert seen == {
         "epochs": 4,
         "patience": 2,
@@ -786,6 +893,7 @@ def test_tune_fold_stops_on_loss(monkeypatch: pytest.MonkeyPatch):
         "record_scores": False,
     }
     assert 0.0 <= score <= 1.0
+    assert trial.attrs["val_inv_weight_f1"] == score
 
 
 def test_inv_weight_f1_uses_inverse_support():
@@ -799,7 +907,7 @@ def test_inv_weight_f1_uses_inverse_support():
     assert empty["inv_weight_f1"] == 0.0
 
 
-def test_tune_prunes_on_running_inv_weight_f1(monkeypatch: pytest.MonkeyPatch):
+def test_tune_prunes_on_running_inv_weight_f1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     calls = {"n": 0, "monitor": ""}
 
     def fake(
@@ -819,34 +927,14 @@ def test_tune_prunes_on_running_inv_weight_f1(monkeypatch: pytest.MonkeyPatch):
         return {"train": [0.0], "eval": [0.0]}
 
     monkeypatch.setattr(CNN, "fit_from_dataset", fake)
-
-    class _Trial:
-        def __init__(self) -> None:
-            self.reported: list[tuple[float, int]] = []
-
-        def report(self, value: float, step: int) -> None:
-            self.reported.append((float(value), step))
-
-        def should_prune(self) -> bool:
-            return True
-
-    trial = _Trial()
-    features = np.zeros((4, 3, 8, 8), dtype=np.float32)
-    labels = np.array([0, 0, 1, 1], dtype=np.int64)
-    fold = (features, labels, features, labels)
+    objective = _tune_objective(tmp_path, monkeypatch)
+    trial = _SuggestTrial(prune=True)
     with pytest.raises(TrialPruned):
-        _stage("04_tune.py")["_cross_val_inv_weight_f1"](
-            [fold, fold],
-            _tiny_hparams(),
-            epochs=4,
-            patience=2,
-            trial_number=0,
-            n_splits=2,
-            trial=trial,
-        )
+        objective(trial)
     assert calls == {"n": 1, "monitor": "loss"}
     assert trial.reported[0][1] == 0
     assert 0.0 <= trial.reported[0][0] <= 1.0
+    assert "val_inv_weight_f1" not in trial.attrs
 
 
 def test_train_monitors_test_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

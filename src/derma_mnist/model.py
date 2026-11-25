@@ -8,6 +8,9 @@ rate, weight decay, and batch size. The loss is cross-entropy and the optimizer
 is Adam. The train loader flips, randomly crops the inner frame, and shifts
 brightness. The eval loader keeps the stored pixels.
 
+``ResNet18`` is that same training loop on an ImageNet ResNet-18. Its final
+linear layer is a new DermaMNIST head, and the backbone stays trainable.
+
 ``CNN.load`` uses a local checkpoint when one is already on disk. Otherwise the
 latest fit is read from the DVC remote in ``.dvc/config`` with ``dvc.api.open``
 and cached by md5. An ``s3://`` remote needs ``AWS_ACCESS_KEY_ID`` and
@@ -27,6 +30,7 @@ from dotenv import load_dotenv
 from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset, TensorDataset
+from torchvision.models import ResNet18_Weights, resnet18
 
 from derma_mnist.config import BRIGHTNESS_STD, IMAGE_BORDER, PIXEL_MEAN, PIXEL_STD, ROOT
 
@@ -465,6 +469,11 @@ class CNN(nn.Module):
         )
         return train_loader, eval_loader
 
+    def _reset_parameters(self) -> None:
+        """Fresh weights before a fit. Each trial and the final train start over."""
+        for layer in (*self.hidden, self.logits):
+            layer.reset_parameters()
+
     def fit(
         self,
         train_x: np.ndarray,
@@ -533,8 +542,7 @@ class CNN(nn.Module):
             raise ValueError("train and eval splits must both be non-empty")
         seed_all(seed)
         self.cpu()
-        for layer in (*self.hidden, self.logits):
-            layer.reset_parameters()
+        self._reset_parameters()
         device = training_device()
         self.to(device)
         optimizer = torch.optim.Adam(
@@ -662,6 +670,67 @@ class CNN(nn.Module):
         model.load_state_dict(blob["state_dict"])
         model.eval()
         return {"model": model, "columns": list(blob["columns"]), "hparams": dict(hparams)}
+
+
+class ResNet18(CNN):
+    """ImageNet ResNet-18 with a new head for the DermaMNIST classes.
+
+    The constructor takes the same arguments as ``CNN``, so ``from_hparams``
+    and ``load`` keep the checkpoint keys. Depth, width, and dropout stay on
+    that record. The body is ResNet-18. The inherited ``data_loaders`` yield
+    the stored 3x28x28 pixels. The ImageNet classifier is replaced with
+    ``n_classes`` logits. A fit reinitializes that head, then Adam updates the
+    backbone and the head together.
+    """
+
+    def __init__(
+        self,
+        n_hidden: int,
+        hidden_dim: int,
+        dropout: float,
+        *,
+        in_features: int = 2352,
+        n_classes: int = 7,
+    ) -> None:
+        super(CNN, self).__init__()
+        if n_hidden < 1:
+            raise ValueError("n_hidden must be at least 1")
+        _image_side(in_features)
+        backbone = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1)
+        backbone.fc = nn.Linear(backbone.fc.in_features, n_classes)
+        for param in backbone.parameters():
+            param.requires_grad = True
+        self.backbone = backbone
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.backbone(x)
+
+    @property
+    def logits(self) -> nn.Linear:
+        head = self.backbone.fc
+        if not isinstance(head, nn.Linear):
+            raise TypeError("ResNet18 head must be a linear layer")
+        return head
+
+    def _reset_parameters(self) -> None:
+        """Reinitialize the new head and leave the ImageNet backbone in place."""
+        head = self.backbone.fc
+        if isinstance(head, nn.Linear):
+            head.reset_parameters()
+
+
+def load_checkpoint(path: Path | str | None = None) -> dict[str, object]:
+    """Load a fitted checkpoint as ``ResNet18`` or ``CNN``.
+
+    Keys under ``backbone.`` select ``ResNet18``. Any other state dict selects
+    the vanilla CNN. The returned keys are ``model``, ``columns``, and ``hparams``.
+    """
+    resolved = ensure_model_file(path)
+    blob = torch.load(resolved, map_location="cpu", weights_only=False)
+    state = blob.get("state_dict") if isinstance(blob, dict) else None
+    if isinstance(state, dict) and any(str(key).startswith("backbone.") for key in state):
+        return ResNet18.load(resolved)
+    return CNN.load(resolved)
 
 
 def _env(name: str) -> str:

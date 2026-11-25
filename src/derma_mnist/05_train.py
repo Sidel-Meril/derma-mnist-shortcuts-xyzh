@@ -1,4 +1,4 @@
-"""Stage 05: fit the Optuna CNN on the train split.
+"""Stage 05: fit the tuned ResNet-18 on the train split.
 
 Weights are updated on the train split only. Training stops early when the
 test cross-entropy has not improved for ``patience`` epochs, and the checkpoint
@@ -24,7 +24,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 
 from derma_mnist.config import EARLY_STOPPING_PATIENCE, MODELING_CONTRACT_PATH, RANDOM_SEED
-from derma_mnist.model import CNN, training_device
+from derma_mnist.model import ResNet18, training_device
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, log_history, run_config, start
 
@@ -92,7 +92,7 @@ def run(
     labels = batch[contract.target].detach().cpu().numpy()
     train_idx = split["train_idx"]
     test_idx = split["test_idx"]
-    model = CNN.from_hparams(hparams)
+    model = ResNet18.from_hparams(hparams)
     train_loader, test_loader = model.data_loaders(
         contract.feature_matrix(pixels, train_idx),
         labels[train_idx],
@@ -119,7 +119,10 @@ def run(
         f"trained {len(train_idx)} rows -> {model_path}; "
         f"loss -> {plot_path}; accuracy -> {accuracy_path}; f1 -> {f1_path}"
     )
-    with start("train", run_config(hparams, epochs=epochs, patience=patience)) as tracked:
+    with start(
+        "train",
+        run_config(hparams, architecture="ResNet18", epochs=epochs, patience=patience),
+    ) as tracked:
         log_history(tracked, history)
         log_charts(
             tracked,

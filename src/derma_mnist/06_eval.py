@@ -54,7 +54,7 @@ from sklearn.metrics import (
 )
 
 from derma_mnist.config import MODELING_CONTRACT_PATH, PIXEL_MEAN, PIXEL_STD
-from derma_mnist.model import CNN, classification_scores
+from derma_mnist.model import classification_scores, load_checkpoint
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import finish, log_charts, log_metrics, log_per_class, run_config, start
 
@@ -581,7 +581,7 @@ def run(
     batch, pixels = contract.read(data_path, pixels_path)
     split = json.loads(split_path.read_text(encoding="utf-8"))
     labels = batch[contract.target].detach().cpu().numpy()
-    bundle = CNN.load(model_path)
+    bundle = load_checkpoint(model_path)
     if list(bundle["columns"]) != list(contract.features):
         raise ValueError("checkpoint columns do not match the model contract features")
     hparams = bundle["hparams"]

@@ -31,7 +31,7 @@ from pytorch_grad_cam.utils.image import show_cam_on_image
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 
 from derma_mnist.config import MODELING_CONTRACT_PATH, PIXEL_MEAN, PIXEL_STD
-from derma_mnist.model import CNN
+from derma_mnist.model import CNN, load_checkpoint
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, run_config, start
 
@@ -128,6 +128,18 @@ def _save_grid(
     plt.close(figure)
 
 
+def _conv_layer(model: CNN) -> torch.nn.Module:
+    """Last convolutional stage. ResNet-18 uses ``layer4``; the vanilla CNN uses ``hidden``."""
+    backbone = getattr(model, "backbone", None)
+    layer4 = getattr(backbone, "layer4", None)
+    if layer4 is not None:
+        return layer4
+    hidden = getattr(model, "hidden", None)
+    if hidden is None or len(hidden) == 0:
+        raise TypeError("Grad-CAM needs a convolutional layer")
+    return hidden[-1]
+
+
 def run(
     data_path: Path,
     pixels_path: Path,
@@ -144,12 +156,11 @@ def run(
     if rows.size == 0:
         raise ValueError("test split is empty")
     labels = np.asarray(batch[contract.target].detach().cpu().numpy(), dtype=np.int64)
-    bundle = CNN.load(model_path)
+    bundle = load_checkpoint(model_path)
     if list(bundle["columns"]) != list(contract.features):
         raise ValueError("checkpoint columns do not match the model contract features")
     model = bundle["model"]
-    if not isinstance(model, CNN) or len(model.hidden) == 0:
-        raise TypeError("Grad-CAM needs the convolutional stack in CNN.hidden")
+    target_layer = _conv_layer(model)
     features = contract.feature_matrix(pixels, rows)
     proba = model.predict_proba(features, int(bundle["hparams"]["batch_size"]))
     y_true = labels[rows]
@@ -161,7 +172,7 @@ def run(
         "incorrect": "Incorrect predictions",
     }
     model.eval()
-    with GradCAM(model=model, target_layers=[model.hidden[-1]]) as cam:
+    with GradCAM(model=model, target_layers=[target_layer]) as cam:
         for name, indices in chosen.items():
             panels: list[tuple[np.ndarray, np.ndarray, np.ndarray, str]] = []
             for index in indices.tolist():

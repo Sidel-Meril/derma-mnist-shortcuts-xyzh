@@ -37,7 +37,7 @@ from matplotlib.font_manager import FontProperties
 from torch.nn import functional as F
 
 from derma_mnist.config import MODELING_CONTRACT_PATH, PIXEL_MEAN, PIXEL_STD
-from derma_mnist.model import CNN
+from derma_mnist.model import CNN, load_checkpoint
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, run_config, start
 
@@ -75,7 +75,7 @@ def run(
     shape = contract.tensor_feature().shape
     if shape is None:
         raise ValueError("model contract pixels feature is missing a shape")
-    bundle = CNN.load(model_path)
+    bundle = load_checkpoint(model_path)
     if list(bundle["columns"]) != list(contract.features):
         raise ValueError("checkpoint columns do not match the model contract features")
     model = bundle["model"]
