@@ -78,7 +78,7 @@ def run(
     params_path: Path,
     model_path: Path,
     *,
-    epochs: int = 8,
+    epochs: int = 100,
     patience: int = EARLY_STOPPING_PATIENCE,
     plot_path: Path,
     accuracy_path: Path,
@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plot", type=Path, required=True)
     parser.add_argument("--accuracy-plot", type=Path, required=True)
     parser.add_argument("--f1-plot", type=Path, required=True)
-    parser.add_argument("--epochs", type=int, default=8)
+    parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--patience", type=int, default=EARLY_STOPPING_PATIENCE)
     args = parser.parse_args(argv)
     run(

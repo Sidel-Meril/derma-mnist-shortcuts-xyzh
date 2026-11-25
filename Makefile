@@ -36,6 +36,9 @@ eval-grad-cam:
 		--correct reports/plots/grad_cam_correct.png \
 		--incorrect reports/plots/grad_cam_incorrect.png
 
+colab:
+	uv run python scripts/generate_colab_notebook_dvc.py
+
 benchmark:
 	uv run python src/derma_mnist/07_benchmark.py \
 		--model models/checkpoints/derma_mlp.pt \
