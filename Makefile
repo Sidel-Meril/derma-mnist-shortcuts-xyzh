@@ -53,6 +53,9 @@ dvc-repro:
 dvc-push:
 	uv run --env-file .env dvc push
 
+dvc-pull:
+	uv run --env-file .env dvc pull
+	
 lint:
 	uv run ruff check src tests
 

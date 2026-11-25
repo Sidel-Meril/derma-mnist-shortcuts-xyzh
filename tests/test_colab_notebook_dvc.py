@@ -62,9 +62,26 @@ def _cell_source(cell: dict) -> str:
     return str(source)
 
 
+_FREEZE = """\
+attrs==26.1.0
+matplotlib==3.10.0
+numpy==2.4.6
+opencv-python==5.1.0.95
+pandas==2.2.3
+plotly==5.24.1
+pyarrow==23.0.1
+python-dotenv==1.2.4
+PyYAML==6.0.3
+scikit-learn==1.6.1
+torch @ https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu.whl
+torchvision @ https://download.pytorch.org/whl/cpu/torchvision-0.29.1%2Bcpu.whl
+wandb==0.28.1
+"""
+
+
 def test_notebook_writes_pipeline_files_and_repros(tmp_path: Path) -> None:
     out = tmp_path / "colab_notebook_dvc.ipynb"
-    _script()["run"](out, ROOT)
+    _script()["run"](out, ROOT, _FREEZE)
     notebook = json.loads(out.read_text(encoding="utf-8"))
     code = [_cell_source(cell) for cell in notebook["cells"] if cell["cell_type"] == "code"]
     targets: dict[str, str] = {}
@@ -89,5 +106,24 @@ def test_notebook_writes_pipeline_files_and_repros(tmp_path: Path) -> None:
         assert name in secrets
     assert "os.environ[name] = text" in secrets
 
-    assert 'subprocess.check_call(["uv", "run", "dvc", "repro"])' in code[-1]
+    install = next(source for source in code if "pip" in source and "packages" in source)
+    assert '[sys.executable, "-m", "pip", "install", "-q", *packages]' in install
+    for pin in (
+        "dvc[s3]==3.67.1",
+        "grad-cam==1.5.7",
+        "optuna==5.1.0",
+        "pandera==0.36.0",
+        "plotly==7.1.0",
+        "tensordict==0.15.6",
+        "wandb==0.31.2",
+    ):
+        assert pin in install
+    native = ("numpy", "torch", "matplotlib", "pandas", "opencv-python", "attrs")
+    for name in native:
+        assert name not in install
+    assert "uv" not in install
+
+    assert "uv run python" in code[-1]
+    assert code[-1].rstrip().endswith("!python -m dvc repro")
+    assert "PYTHONPATH" in code[-1]
     assert not code[-1].startswith("%%writefile ")
