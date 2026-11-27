@@ -457,6 +457,7 @@ def _save_typical_grid(
     positions: np.ndarray,
     y_true: np.ndarray,
     y_pred: np.ndarray,
+    proba: np.ndarray,
     images: np.ndarray,
     path: Path,
     contract: ModelingContract,
@@ -492,11 +493,13 @@ def _save_typical_grid(
     figure.canvas.draw()
     for cell, pos in enumerate(positions.tolist()):
         axis = axes.ravel()[cell]
+        predicted_label = int(y_pred[pos])
         actual = _class_name(contract, int(y_true[pos]))
-        predicted = _class_name(contract, int(y_pred[pos]))
+        predicted = _class_name(contract, predicted_label)
+        confidence = float(proba[pos, predicted_label])
         title = _wrap_column_title(
             figure,
-            f"{actual} → {predicted}",
+            f"{actual} → {predicted} ({confidence:.2f})",
             _column_pixel_width(axis, figure),
             fontsize,
         )
@@ -543,6 +546,7 @@ def _save_typical_errors(
         _typical_positions(y_true, y_pred, proba),
         y_true,
         y_pred,
+        proba,
         images,
         path,
         contract,

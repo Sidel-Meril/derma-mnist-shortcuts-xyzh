@@ -1,7 +1,7 @@
 """Stage 05: fit the tuned ResNet-18 on the train split.
 
 Weights are updated on the train split only. Training stops early when the
-test cross-entropy has not improved for ``patience`` epochs, and the checkpoint
+test focal loss has not improved for ``patience`` epochs, and the checkpoint
 keeps that best epoch. Macro and micro accuracy and F1 are scored for the
 curves and do not stop training.
 
@@ -50,7 +50,7 @@ def _save_loss(history: dict[str, list[float]], plot_path: Path) -> None:
     _save_curve(
         [("train", history["train"]), ("test", history["eval"])],
         plot_path,
-        "cross_entropy",
+        "focal_loss",
     )
 
 

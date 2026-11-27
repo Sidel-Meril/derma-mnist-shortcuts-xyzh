@@ -746,16 +746,28 @@ def test_loss_monitor_keeps_best_weights_when_the_budget_is_used(monkeypatch: py
     assert _same_weights(model, snapshots[1])
 
 
-def test_accuracy_monitor_stops_a_fixed_epoch_budget(monkeypatch: pytest.MonkeyPatch):
+def test_stopping_follows_the_training_loss(monkeypatch: pytest.MonkeyPatch):
     model, train_loader, eval_loader = _tiny_loaders()
-    planned = [0.25, 0.75, 0.1, 0.1]
+    with pytest.raises(ValueError, match="monitor must be loss"):
+        model.fit_from_dataset(
+            train_loader,
+            eval_loader,
+            _tiny_hparams(),
+            epochs=1,
+            seed=0,
+            monitor="accuracy_micro",
+        )
+    planned_loss = [0.9, 0.2, 0.8, 0.8]
+    planned_accuracy = [0.1, 0.2, 0.9, 0.9]
     snapshots: list[dict[str, torch.Tensor]] = []
     real = model_lib._classify
 
     def fake(net, loader, criterion, device):
         scores = real(net, loader, criterion, device)
         if loader is eval_loader:
-            scores["accuracy_micro"] = planned[len(snapshots)]
+            index = len(snapshots)
+            scores["loss"] = planned_loss[index]
+            scores["accuracy_micro"] = planned_accuracy[index]
             snapshots.append(_clone_weights(net))
         return scores
 
@@ -766,11 +778,12 @@ def test_accuracy_monitor_stops_a_fixed_epoch_budget(monkeypatch: pytest.MonkeyP
         _tiny_hparams(),
         epochs=4,
         seed=0,
+        record_scores=True,
         patience=1,
-        monitor="accuracy_micro",
+        monitor="loss",
     )
-    assert len(history["eval"]) == 3
-    assert "accuracy_micro_eval" not in history
+    assert history["eval"] == [0.9, 0.2, 0.8]
+    assert history["accuracy_micro_eval"] == [0.1, 0.2, 0.9]
     assert _same_weights(model, snapshots[1])
 
 
@@ -935,6 +948,60 @@ def test_tune_prunes_on_running_inv_weight_f1(tmp_path: Path, monkeypatch: pytes
     assert trial.reported[0][1] == 0
     assert 0.0 <= trial.reported[0][0] <= 1.0
     assert "val_inv_weight_f1" not in trial.attrs
+
+
+class _IdleNet:
+    def data_loaders(self, *args: object, **kwargs: object) -> tuple[None, None]:
+        del args, kwargs
+        return (None, None)
+
+    def fit_from_dataset(self, *args: object, **kwargs: object) -> dict[str, list[float]]:
+        del args, kwargs
+        return {"train": [0.0], "eval": [0.0]}
+
+    def predict_proba(self, pixels: np.ndarray, batch_size: int) -> np.ndarray:
+        del batch_size
+        return np.full((len(pixels), 7), 1.0 / 7.0)
+
+
+def test_tune_resume_matches_uninterrupted_suggestions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(ResNet18, "from_hparams", staticmethod(lambda hparams: _IdleNet()))
+    raw_path, images_path = _write_raw(tmp_path, _sample())
+    data_path = tmp_path / "images.parquet"
+    pixels_path = tmp_path / "pixels.npy"
+    split_path = tmp_path / "split.json"
+    _stage("02_engineer.py")["run"](raw_path, images_path, data_path, pixels_path)
+    _stage("03_split.py")["run"](data_path, split_path, test_size=0.5)
+
+    def tune(storage: Path, n_trials: int) -> list[dict[str, float | int]]:
+        _stage("04_tune.py")["run"](
+            data_path,
+            pixels_path,
+            split_path,
+            tmp_path / "best_params.json",
+            storage_path=storage,
+            history_path=tmp_path / "optimization_history.html",
+            importances_path=tmp_path / "param_importances.html",
+            parallel_path=tmp_path / "parallel_coordinate.html",
+            slice_path=tmp_path / "parameter_slice.html",
+            n_trials=n_trials,
+            epochs=1,
+            n_splits=2,
+        )
+        stored = optuna.load_study(
+            study_name="derma_cnn",
+            storage="sqlite:///" + storage.resolve().as_posix(),
+        )
+        assert "seed" not in stored.user_attrs
+        return [dict(trial.params) for trial in stored.trials]
+
+    expected = tune(tmp_path / "continuous.db", 14)
+    for stop in (3, 12):
+        storage = tmp_path / f"resume-{stop}.db"
+        tune(storage, stop)
+        assert tune(storage, 14) == expected
 
 
 def test_train_monitors_test_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
