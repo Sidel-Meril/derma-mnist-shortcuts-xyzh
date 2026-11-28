@@ -15,7 +15,7 @@ import pytest
 import torch
 from optuna.exceptions import TrialPruned
 from torch.utils.data import DataLoader
-from torchvision.models import resnet18
+from torchvision.models import resnet50
 
 import derma_mnist.model as model_lib
 from derma_mnist.config import (
@@ -25,7 +25,7 @@ from derma_mnist.config import (
     project_root,
 )
 from derma_mnist.data_contract import DataContract
-from derma_mnist.model import CNN, ResNet18
+from derma_mnist.model import CNN, ResNet50
 from derma_mnist.model_contract import ModelingContract
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -181,10 +181,10 @@ def test_train_loader_augments_pixels_and_eval_loader_does_not():
     assert np.allclose(clean_x.numpy(), features[clean_y.numpy()])
 
 
-def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.MonkeyPatch):
+def test_resnet50_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.MonkeyPatch):
     hparams = {**_tiny_hparams(), "in_features": 2352, "n_classes": 7}
-    model = ResNet18.from_hparams(hparams)
-    fresh = resnet18(weights=None)
+    model = ResNet50.from_hparams(hparams)
+    fresh = resnet50(weights=None)
     assert isinstance(model, CNN)
     assert model.backbone.fc.out_features == 7
     assert model.backbone.fc.in_features == fresh.fc.in_features
@@ -220,6 +220,32 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     assert not torch.equal(opened["fc"], head)
     assert not torch.equal(model.backbone.conv1.weight.detach().cpu(), opened["conv1"])
     assert not torch.equal(model.backbone.fc.weight.detach().cpu(), opened["fc"])
+
+
+def test_fit_scores_eval_with_clean_batchnorm_stats():
+    hparams = {**_tiny_hparams(), "in_features": 2352, "n_classes": 7}
+    model = ResNet50.from_hparams(hparams)
+    features = np.zeros((8, 3, 28, 28), dtype=np.float32)
+    labels = np.array([0, 1, 2, 3, 4, 5, 6, 0], dtype=np.int64)
+    train_loader, eval_loader = model.data_loaders(
+        features,
+        labels,
+        features,
+        labels,
+        batch_size=4,
+        seed=0,
+    )
+    history = model.fit_from_dataset(
+        train_loader,
+        eval_loader,
+        hparams,
+        epochs=1,
+        seed=0,
+    )
+    assert len(history["eval"]) == 1
+    assert history["eval"][0] < float("inf")
+    stats = model.backbone.bn1.running_var.detach().cpu()
+    assert torch.all(stats.abs() < 1e-5)
 
 
 def test_holdout_roundtrip(tmp_path: Path):
@@ -649,6 +675,95 @@ def test_grad_cam_panels(tmp_path: Path):
     assert correct.shape[0] > incorrect.shape[0]
 
 
+def test_grad_cam_resnet_heatmap_is_spatial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(model_lib, "resnet50", lambda **_kwargs: resnet50(weights=None))
+    contract = ModelingContract.load(MODELING_CONTRACT_PATH)
+    names = next(column.categories for column in contract.columns if column.name == "label_name")
+    assert names is not None
+    side = 28
+    yy, xx = np.ogrid[:side, :side]
+    pixels = np.zeros((6, 3, side, side), dtype=np.float32)
+    for row in range(len(pixels)):
+        center_y = 6 + 3 * (row % 3)
+        center_x = 8 + 4 * (row % 2)
+        disk = (yy - center_y) ** 2 + (xx - center_x) ** 2 < 36
+        pixels[row, :, disk] = 1.0
+        pixels[row, :, side // 2 :, side // 2 :] = -0.4
+    model = ResNet50(n_hidden=1, hidden_dim=4, dropout=0.0, in_features=2352, n_classes=7)
+    model.eval()
+    with torch.no_grad():
+        predicted = model(torch.from_numpy(pixels)).argmax(dim=1).numpy()
+    labels = predicted.astype(np.int64, copy=True)
+    labels[1:] = (predicted[1:] + 1) % 7
+    frame = pd.DataFrame(
+        {
+            "image_id": np.arange(1, len(labels) + 1),
+            "label": labels,
+            "label_name": [names[int(label)] for label in labels],
+            "derma_split": ["test"] * len(labels),
+            "pixel_mean": pixels.mean(axis=(1, 2, 3)),
+        }
+    )
+    data_path = tmp_path / "images.parquet"
+    pixels_path = tmp_path / "pixels.npy"
+    frame.to_parquet(data_path, index=False)
+    np.save(pixels_path, pixels)
+    split_path = tmp_path / "split.json"
+    split_path.write_text(
+        json.dumps({"train_idx": [0], "test_idx": list(range(len(labels)))}),
+        encoding="utf-8",
+    )
+    model_path = tmp_path / "derma_cnn.pt"
+    model.save(
+        model_path,
+        ["pixels"],
+        {
+            "n_hidden": 1,
+            "hidden_dim": 4,
+            "dropout": 0.0,
+            "in_features": 2352,
+            "n_classes": 7,
+            "lr": 1e-3,
+            "weight_decay": 0.0,
+            "batch_size": 4,
+        },
+    )
+    stage = _stage("06_eval_grad_cam.py")
+    recorded: list[np.ndarray] = []
+    run = stage["run"]
+    stage_globals = run.__globals__
+    grad_cam_cls = stage_globals["GradCAM"]
+
+    class RecordingGradCAM(grad_cam_cls):
+        def __call__(self, input_tensor, targets=None, aug_smooth=False, eigen_smooth=False):
+            heatmaps = super().__call__(
+                input_tensor=input_tensor,
+                targets=targets,
+                aug_smooth=aug_smooth,
+                eigen_smooth=eigen_smooth,
+            )
+            recorded.append(np.asarray(heatmaps[0]))
+            return heatmaps
+
+    stage_globals["GradCAM"] = RecordingGradCAM
+    paths = {name: tmp_path / f"grad_cam_{name}.png" for name in ("correct", "incorrect")}
+    try:
+        written = run(
+            data_path,
+            pixels_path,
+            split_path,
+            model_path,
+            paths["correct"],
+            paths["incorrect"],
+        )
+    finally:
+        stage_globals["GradCAM"] = grad_cam_cls
+    assert set(written) == set(paths)
+    assert recorded
+    assert all(float(heatmap.std()) > 0.02 for heatmap in recorded)
+    assert all(float(heatmap.max()) > 0.5 for heatmap in recorded)
+
+
 def _tiny_hparams() -> dict[str, float | int]:
     return {
         "n_hidden": 1,
@@ -967,7 +1082,7 @@ class _IdleNet:
 def test_tune_resume_matches_uninterrupted_suggestions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(ResNet18, "from_hparams", staticmethod(lambda hparams: _IdleNet()))
+    monkeypatch.setattr(ResNet50, "from_hparams", staticmethod(lambda hparams: _IdleNet()))
     raw_path, images_path = _write_raw(tmp_path, _sample())
     data_path = tmp_path / "images.parquet"
     pixels_path = tmp_path / "pixels.npy"

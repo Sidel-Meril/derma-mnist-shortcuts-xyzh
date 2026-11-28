@@ -1,11 +1,11 @@
-"""Stage 04: Optuna search for the DermaMNIST ResNet-18.
+"""Stage 04: Optuna search for the DermaMNIST ResNet-50.
 
 The study maximizes mean inverse-support-weighted F1 from stratified
 cross-validation on the train and test splits together. The val split is not
 read. Every trial has the same epoch budget. A fold stops early when its eval
 focal loss has not improved for ``patience`` epochs, and the trial score
 uses the restored best epoch. Optuna prunes a trial on the running mean of
-fold inverse-support-weighted F1. Each trial fits a pretrained ResNet-18 and
+fold inverse-support-weighted F1. Each trial fits a pretrained ResNet-50 and
 its new classification head on the shared loaders. Trial settings are depth,
 width, dropout, learning rate, weight decay, and batch size. Trials are stored in a local
 SQLite database and resumed when that file already holds the study. The sampler
@@ -50,7 +50,7 @@ from optuna.visualization import (
 from sklearn.model_selection import StratifiedKFold
 
 from derma_mnist.config import EARLY_STOPPING_PATIENCE, MODELING_CONTRACT_PATH, RANDOM_SEED
-from derma_mnist.model import ResNet18, classification_scores, training_device
+from derma_mnist.model import ResNet50, classification_scores, training_device
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, log_metrics, run_config, start
 
@@ -179,7 +179,7 @@ def run(
         chosen["n_classes"] = n_classes
         scores: list[float] = []
         for fold_number, (fit_x, fit_y, val_x, val_y) in enumerate(folds):
-            model = ResNet18.from_hparams(chosen)
+            model = ResNet50.from_hparams(chosen)
             seed = RANDOM_SEED + trial.number * n_splits + fold_number
             train_loader, val_loader = model.data_loaders(
                 fit_x,

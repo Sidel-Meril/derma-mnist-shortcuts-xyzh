@@ -8,7 +8,7 @@ rate, weight decay, and batch size. The loss is focal loss and the optimizer
 is Adam. The train loader flips, randomly crops the inner frame, and shifts
 brightness. The eval loader keeps the stored pixels.
 
-``ResNet18`` is that same training loop on an ImageNet ResNet-18. Its final
+``ResNet50`` is that same training loop on an ImageNet ResNet-50. Its final
 linear layer is a new DermaMNIST head, and the backbone stays trainable.
 
 ``CNN.load`` uses a local checkpoint when one is already on disk. Otherwise the
@@ -30,7 +30,7 @@ from dotenv import load_dotenv
 from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset, TensorDataset
-from torchvision.models import ResNet18_Weights, resnet18
+from torchvision.models import ResNet50_Weights, resnet50
 
 from derma_mnist.config import BRIGHTNESS_STD, IMAGE_BORDER, PIXEL_MEAN, PIXEL_STD, ROOT
 
@@ -370,6 +370,35 @@ def _set_train_augment(loader: DataLoader, enabled: bool) -> None:
         dataset.augment = enabled
 
 
+def _refresh_batchnorm(model: nn.Module, loader: DataLoader, device: torch.device) -> None:
+    """Replace BatchNorm running stats with the stored train rows.
+
+    Weight updates record those stats on augmented batches. Eval mode then
+    applies them to the stored pixels. One mismatched epoch pushes the logits
+    far enough that focal loss spikes while the predicted class barely changes.
+    The pass does not change weights. A network without BatchNorm returns
+    immediately.
+    """
+    layers = [
+        module
+        for module in model.modules()
+        if isinstance(module, nn.modules.batchnorm._BatchNorm)
+    ]
+    if not layers:
+        return
+    momenta = [layer.momentum for layer in layers]
+    model.eval()
+    for layer in layers:
+        layer.reset_running_stats()
+        layer.momentum = None
+        layer.train()
+    with torch.no_grad():
+        for batch_x, _batch_y in loader:
+            model(batch_x.to(device))
+    for layer, momentum in zip(layers, momenta, strict=True):
+        layer.momentum = momentum
+
+
 def _image_side(in_features: int, channels: int = 3) -> int:
     """Side length of a square ``channels``-channel image with ``in_features`` pixels."""
     if channels < 1 or in_features % channels != 0:
@@ -549,6 +578,8 @@ class CNN(nn.Module):
         stopping epoch. With ``record_scores``, macro and micro accuracy and F1
         are scored in eval mode on both loaders. That score uses the stored
         train pixels; augmentation stays on only while weights update.
+        BatchNorm running stats are replaced from those same stored rows
+        before the eval score, so the checkpoint keeps that pass.
         """
         if epochs < 1:
             raise ValueError("epochs must be at least 1")
@@ -593,6 +624,7 @@ class CNN(nn.Module):
                 seen += len(batch_y)
             history["train"].append(total / seen)
             _set_train_augment(train_loader, False)
+            _refresh_batchnorm(self, train_loader, device)
             if record_scores:
                 train_scores = _classify(self, train_loader, criterion, device)
                 eval_scores = _classify(self, eval_loader, criterion, device)
@@ -679,12 +711,12 @@ class CNN(nn.Module):
         return {"model": model, "columns": list(blob["columns"]), "hparams": dict(hparams)}
 
 
-class ResNet18(CNN):
-    """ImageNet ResNet-18 with a new head for the DermaMNIST classes.
+class ResNet50(CNN):
+    """ImageNet ResNet-50 with a new head for the DermaMNIST classes.
 
     The constructor takes the same arguments as ``CNN``, so ``from_hparams``
     and ``load`` keep the checkpoint keys. Depth, width, and dropout stay on
-    that record. The body is ResNet-18. The inherited ``data_loaders`` yield
+    that record. The body is ResNet-50. The inherited ``data_loaders`` yield
     the stored 3x28x28 pixels. The ImageNet classifier is replaced with
     ``n_classes`` logits. A fit reinitializes that head, then Adam updates the
     backbone and the head together.
@@ -703,7 +735,7 @@ class ResNet18(CNN):
         if n_hidden < 1:
             raise ValueError("n_hidden must be at least 1")
         _image_side(in_features)
-        backbone = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1)
+        backbone = resnet50(weights=ResNet50_Weights.IMAGENET1K_V1)
         backbone.fc = nn.Linear(backbone.fc.in_features, n_classes)
         for param in backbone.parameters():
             param.requires_grad = True
@@ -716,7 +748,7 @@ class ResNet18(CNN):
     def logits(self) -> nn.Linear:
         head = self.backbone.fc
         if not isinstance(head, nn.Linear):
-            raise TypeError("ResNet18 head must be a linear layer")
+            raise TypeError("ResNet50 head must be a linear layer")
         return head
 
     def _reset_parameters(self) -> None:
@@ -727,16 +759,16 @@ class ResNet18(CNN):
 
 
 def load_checkpoint(path: Path | str | None = None) -> dict[str, object]:
-    """Load a fitted checkpoint as ``ResNet18`` or ``CNN``.
+    """Load a fitted checkpoint as ``ResNet50`` or ``CNN``.
 
-    Keys under ``backbone.`` select ``ResNet18``. Any other state dict selects
+    Keys under ``backbone.`` select ``ResNet50``. Any other state dict selects
     the vanilla CNN. The returned keys are ``model``, ``columns``, and ``hparams``.
     """
     resolved = ensure_model_file(path)
     blob = torch.load(resolved, map_location="cpu", weights_only=False)
     state = blob.get("state_dict") if isinstance(blob, dict) else None
     if isinstance(state, dict) and any(str(key).startswith("backbone.") for key in state):
-        return ResNet18.load(resolved)
+        return ResNet50.load(resolved)
     return CNN.load(resolved)
 
 
