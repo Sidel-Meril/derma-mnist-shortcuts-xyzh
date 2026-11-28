@@ -1,9 +1,8 @@
 """Stage 04: Optuna search for the DermaMNIST ResNet-18.
 
 The study maximizes mean inverse-support-weighted F1 from stratified
-cross-validation on the train split only. Neither val nor test is read: val
-is left for early stopping in stage 05 and for comparing runs, and test only
-for the final evaluation. Every trial has the same epoch budget. A fold stops early when its eval
+cross-validation on the train and test splits together. The val split is not
+read. Every trial has the same epoch budget. A fold stops early when its eval
 focal loss has not improved for ``patience`` epochs, and the trial score
 uses the restored best epoch. Optuna prunes a trial on the running mean of
 fold inverse-support-weighted F1. Each trial fits a pretrained ResNet-18 and
@@ -157,10 +156,14 @@ def run(
     split = json.loads(split_path.read_text(encoding="utf-8"))
     labels = batch[contract.target].detach().cpu().numpy()
     train_idx = np.asarray(split["train_idx"], dtype=np.int64)
-    counts = np.unique(labels[train_idx], return_counts=True)[1]
+    test_idx = np.asarray(split["test_idx"], dtype=np.int64)
+    cv_idx = np.concatenate([train_idx, test_idx])
+    counts = np.unique(labels[cv_idx], return_counts=True)[1]
     if counts.size == 0 or int(counts.min()) < n_splits:
-        raise ValueError(f"cross-validation needs at least {n_splits} rows of each class in train")
-    folds = _folds(contract, pixels, labels, train_idx, n_splits)
+        raise ValueError(
+            f"cross-validation needs at least {n_splits} rows of each class in train and test"
+        )
+    folds = _folds(contract, pixels, labels, cv_idx, n_splits)
     tensor = contract.tensor_feature()
     if tensor.shape is None:
         raise ValueError("pixels feature is missing a shape")

@@ -842,7 +842,7 @@ class _SuggestTrial:
 
 
 def _tune_objective(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    raw_path, images_path = _write_raw(tmp_path, _sample(n_per_class=4))
+    raw_path, images_path = _write_raw(tmp_path, _sample(n_per_class=2))
     data_path = tmp_path / "images.parquet"
     pixels_path = tmp_path / "pixels.npy"
     _stage("02_engineer.py")["run"](raw_path, images_path, data_path, pixels_path)
