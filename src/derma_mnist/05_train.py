@@ -1,7 +1,7 @@
 """Stage 05: fit the tuned ResNet-18 on the train split.
 
 Weights are updated on the train split only. Training stops early when the
-test focal loss has not improved for ``patience`` epochs, and the checkpoint
+val focal loss has not improved for ``patience`` epochs, and the checkpoint
 keeps that best epoch. Macro and micro accuracy and F1 are scored for the
 curves and do not stop training.
 
@@ -48,7 +48,7 @@ def _save_curve(
 
 def _save_loss(history: dict[str, list[float]], plot_path: Path) -> None:
     _save_curve(
-        [("train", history["train"]), ("test", history["eval"])],
+        [("train", history["train"]), ("val", history["eval"])],
         plot_path,
         "focal_loss",
     )
@@ -58,8 +58,8 @@ def _averaged(history: dict[str, list[float]], metric: str) -> list[tuple[str, l
     return [
         ("train macro", history[f"{metric}_macro_train"]),
         ("train micro", history[f"{metric}_micro_train"]),
-        ("test macro", history[f"{metric}_macro_eval"]),
-        ("test micro", history[f"{metric}_micro_eval"]),
+        ("val macro", history[f"{metric}_macro_eval"]),
+        ("val micro", history[f"{metric}_micro_eval"]),
     ]
 
 
@@ -91,19 +91,19 @@ def run(
     hparams = json.loads(params_path.read_text(encoding="utf-8"))["params"]
     labels = batch[contract.target].detach().cpu().numpy()
     train_idx = split["train_idx"]
-    test_idx = split["test_idx"]
+    val_idx = split["val_idx"]
     model = ResNet18.from_hparams(hparams)
-    train_loader, test_loader = model.data_loaders(
+    train_loader, val_loader = model.data_loaders(
         contract.feature_matrix(pixels, train_idx),
         labels[train_idx],
-        contract.feature_matrix(pixels, test_idx),
-        labels[test_idx],
+        contract.feature_matrix(pixels, val_idx),
+        labels[val_idx],
         batch_size=int(hparams["batch_size"]),
         seed=RANDOM_SEED,
     )
     history = model.fit_from_dataset(
         train_loader,
-        test_loader,
+        val_loader,
         hparams,
         epochs=epochs,
         seed=RANDOM_SEED,
