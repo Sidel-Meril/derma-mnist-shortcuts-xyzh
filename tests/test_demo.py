@@ -101,7 +101,7 @@ def test_unknown_label_is_rejected(tmp_path: Path):
     labels = labels.copy()
     labels[0] = 11
     raw_path, images_path = _write_raw(tmp_path, (images, labels, splits))
-    with pytest.raises(pandera.errors.SchemaError):
+    with pytest.raises((pandera.errors.SchemaError, pandera.errors.SchemaErrors)):
         _stage("02_engineer.py")["run"](
             raw_path,
             images_path,

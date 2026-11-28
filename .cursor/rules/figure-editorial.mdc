@@ -1,0 +1,219 @@
+---
+description: RFC 2119 scientific figure quality, statistical integrity, accessibility, and editorial checks for every figure an agent writes.
+globs:
+  - "notebooks/data-quality-audit.ipynb"
+alwaysApply: false
+---
+
+# Scientific Figure Editorial Requirements
+
+## 1. Normative language
+
+The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, and MAY are to be interpreted as described in RFC 2119.
+
+These requirements apply to every figure an agent creates or modifies, including PNG, PDF, SVG, and other graphical formats.
+
+Figures MUST communicate scientific evidence accurately, transparently, reproducibly, and accessibly.
+
+Figures MUST NOT identify a dataset by its filename or internal dataset name. The project MUST bind relevant variable names, units, sample sizes, and source-column information to the figure.
+
+Journal-specific submission requirements MAY override publication dimensions, font specifications, and export formats, but MUST NOT override scientific integrity requirements.
+
+## 2. Mandatory editorial workflow
+
+An agent that writes or changes a figure MUST:
+
+1. Identify the scientific question the figure is intended to answer.
+2. Select an appropriate visualization based on the data type and analytical objective.
+3. Write the figure to disk.
+4. Export both a PNG and an editable vector PDF or SVG when technically appropriate.
+5. Open the actual written PNG and inspect it at its intended publication dimensions.
+6. Check every applicable requirement ID in this specification.
+7. Treat genuinely inapplicable requirements as N/A, not as failures.
+8. Correct the plotting code if any applicable requirement fails.
+9. Regenerate and inspect all affected output files.
+10. Stop only when every applicable requirement passes.
+
+An agent MUST NOT deliver a figure with an unresolved applicable failure.
+
+`.cursor/examples/wrong-plot.py` violates this specification and MUST be rejected.
+
+`.cursor/examples/good-plot.py` satisfies the original acceptance criteria and SHOULD be retained as a reference, subject to the expanded requirements.
+
+# 3. Scientific purpose and necessity
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E01 | Scientific purpose | Every figure MUST answer one clearly identifiable scientific or analytical question concerning quality, integrity, distribution, relationships, or time. |
+| E02 | Figure necessity | A figure MUST communicate information that is not already adequately communicated elsewhere. Decorative and redundant figures MUST NOT be produced. |
+| E03 | Analytical relevance | Every plotted variable MUST contribute to the research question. Irrelevant variables MUST NOT be included merely to increase visual complexity. |
+| E04 | Figure title | Every figure MUST have a concise, informative title describing its subject or principal finding. Generic titles MUST NOT be accepted. |
+| E05 | Figure numbering | Figures MUST use consistent sequential numbering when they form part of a report or publication. |
+| E06 | Evidence alignment | Titles, annotations, and conclusions MUST accurately reflect the underlying observations. Unsupported interpretations MUST NOT be presented as findings. |
+
+# 4. Chart selection and analytical integrity
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E07 | Chart selection | The chart type MUST match the analytical question and variable types. |
+| E08 | Distribution | Histograms, density plots, and box plots MUST preserve the relevant distributional characteristics. |
+| E09 | Relationships | Relationships between quantitative variables SHOULD use scatter plots or other statistically appropriate representations. |
+| E10 | Time series | Time-series plots MUST preserve chronological ordering and MUST NOT silently replace missing observations with zero. |
+| E11 | Categorical comparisons | Bar charts MUST use meaningful category ordering and an appropriate baseline. |
+| E12 | Overplotting | Dense observations SHOULD use transparency, jitter, aggregation, or density-based visualization where appropriate. |
+| E13 | Data preservation | Observations MUST NOT be selectively removed to make a result appear stronger. |
+| E14 | Aggregation | Aggregated results MUST identify the aggregation method and MUST NOT conceal important variation. |
+| E15 | Sampling | Sampling MUST be justified and disclosed. Sampling MUST NOT systematically remove important observations or outliers. |
+
+# 5. Axes, labels, and scales
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E16 | Axis labels | Quantitative axes MUST identify the measured variable. |
+| E17 | Measurement units | Quantitative axes MUST include appropriate SI or accepted field units in parentheses. |
+| E18 | Categorical axes | Categorical axes MUST identify the represented categories without inventing measurement units. |
+| E19 | Tick marks | Axes MUST display readable tick marks and meaningful tick values. |
+| E20 | Tick formatting | Tick labels MUST use consistent numerical formatting and appropriate precision. |
+| E21 | Axis transformations | Logarithmic, normalized, standardized, and other transformed axes MUST be explicitly identified. |
+| E22 | Axis integrity | Axis limits MUST NOT exaggerate differences or conceal important variation. |
+| E23 | Zero baseline | Bar charts representing absolute magnitudes MUST normally start at zero. Histograms MUST use a meaningful frequency or density baseline. |
+| E24 | Scale consistency | Comparable panels MUST use consistent scales unless a clearly justified alternative is documented. |
+| E25 | Numerical precision | Displayed precision MUST reflect measurement accuracy and MUST NOT imply unsupported precision. |
+
+# 6. Typography and figure layout
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E26 | Font family | Figures SHOULD use one consistent, legible sans-serif family, such as Arial, Helvetica, or Liberation Sans. |
+| E27 | Font size | Text MUST remain readable at final publication dimensions. A 5–7 pt range MAY be used as a journal-specific reference. |
+| E28 | Panel labels | Multipanel figures MUST use bold lowercase labels (a, b, c) in consistent positions. |
+| E29 | Panel alignment | Related panels SHOULD have consistent dimensions, alignment, and spacing. |
+| E30 | Visual hierarchy | Titles, axis labels, annotations, and legends MUST have distinguishable visual importance. |
+| E31 | Whitespace | Layout MUST avoid unnecessary empty space without compressing meaningful information. |
+| E32 | Overlap | Labels, legends, markers, and annotations MUST NOT obscure important observations. |
+
+# 7. Colour and accessibility
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E33 | Colour accessibility | Colours MUST remain distinguishable for readers with common colour-vision deficiencies. |
+| E34 | Categorical palettes | Categorical variables SHOULD use distinct qualitative palettes, such as Okabe–Ito. |
+| E35 | Sequential palettes | Continuous values MUST use perceptually ordered sequential colour maps, such as viridis. |
+| E36 | Diverging palettes | Diverging colour maps MUST use a scientifically meaningful midpoint. |
+| E37 | Rainbow restriction | Rainbow and jet colour maps SHOULD NOT be used for quantitative scientific measurements. |
+| E38 | Colour consistency | Identical categories and conditions MUST retain identical colours throughout a report. |
+| E39 | Redundant encoding | Meaningful distinctions MUST NOT depend on colour alone. Marker shapes, line styles, labels, or other visual cues MUST provide additional identification. |
+| E40 | Contrast | Text, markers, and graphical elements MUST have sufficient contrast against their background. |
+| E41 | Accessibility descriptions | Figures SHOULD have descriptive alternative text or an equivalent textual explanation. |
+
+# 8. Background and visual density
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E42 | Background | Figures SHOULD use a clean, neutral background. White SHOULD be the default for publication figures. |
+| E43 | Gridlines | Background gridlines SHOULD be omitted unless they improve quantitative interpretation. |
+| E44 | Reference lines | Reference lines MAY be included when scientifically meaningful and MUST be identified. |
+| E45 | Decoration | Unnecessary shadows, gradients, icons, and ornamental elements MUST NOT be used. |
+| E46 | Visual density | Figures MUST NOT contain more points, labels, or series than readers can reasonably interpret. |
+| E47 | Data visibility | Important observations MUST remain visible when multiple observations overlap. |
+| E48 | Legends | Series MUST be identifiable through a legend or direct labels. Legend terminology MUST be consistent with the plotted variables. |
+
+# 9. Statistical transparency
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E49 | Error bars | Error bars MUST identify whether they represent standard deviation, standard error, confidence intervals, or another uncertainty measure. |
+| E50 | Confidence intervals | Confidence intervals MUST identify their confidence level and estimation method where relevant. |
+| E51 | Sample size | Relevant sample sizes MUST be reported, including independent experimental units where applicable. |
+| E52 | Statistical summaries | Means, medians, proportions, and other summaries MUST be clearly identified. |
+| E53 | Distributional assumptions | Statistical visualizations MUST NOT imply unsupported distributional assumptions. |
+| E54 | Fitted models | Fitted lines and curves MUST identify the model or fitting method. |
+| E55 | Statistical significance | Significance markers MUST identify their statistical meaning and SHOULD be accompanied by exact p-values or other relevant effect estimates. |
+| E56 | Uncertainty | Uncertainty MUST NOT be omitted when its absence could materially mislead interpretation. |
+| E57 | Independence | The figure MUST distinguish independent experimental units from repeated measurements or technical replicates when relevant. |
+| E58 | Outliers | Outliers MUST remain visible when relevant to the scientific question. Their treatment MUST be documented. |
+
+# 10. Annotation requirements
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E59 | Annotation purpose | Every annotation MUST explain a meaningful observation, event, threshold, or reference value. |
+| E60 | Annotation accuracy | Annotations MUST be supported by the underlying data. |
+| E61 | Annotation placement | Annotations MUST be positioned near their corresponding observations without obscuring data. |
+| E62 | Annotation hierarchy | Primary findings MUST be visually distinguishable from secondary explanatory annotations. |
+| E63 | Event annotations | Important external events MAY be identified when their timing is relevant and supported by evidence. |
+| E64 | Causal interpretation | Annotations MUST NOT imply causation when only correlation or temporal association has been established. |
+| E65 | Annotation consistency | Symbols, arrows, thresholds, and reference markers MUST be explained in the legend or caption. |
+
+# 11. Figure captions and provenance
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E66 | Figure captions | Every figure MUST have an explanatory caption. |
+| E67 | Panel descriptions | Captions MUST explain the content of every applicable panel. |
+| E68 | Symbols | All scientifically meaningful symbols, markers, lines, and abbreviations MUST be explained. |
+| E69 | Transformations | Captions MUST disclose relevant normalization, standardization, filtering, and transformations. |
+| E70 | Aggregation | Captions MUST identify aggregation methods and statistical summaries. |
+| E71 | Data provenance | Relevant source columns, grouping operations, derived variables, and filtering criteria MUST be traceable. |
+| E72 | Missing data | Captions MUST disclose whether missing values were excluded, imputed, or represented separately when relevant. |
+| E73 | Sample information | Captions MUST identify the relevant sample size and experimental unit. |
+| E74 | Statistical methods | Relevant statistical tests, confidence intervals, and model specifications MUST be documented. |
+| E75 | Reproducibility | Figure-generating code and the necessary processing parameters SHOULD be retained. |
+
+# 12. Export and technical quality
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E76 | PNG export | Every applicable figure MUST be exported as a PNG with a resolution of at least 300 dpi at its intended physical dimensions. |
+| E77 | Vector export | Figures MUST also be exported as PDF or SVG when vector output is technically appropriate. |
+| E78 | Editable text | Text in vector files MUST remain selectable and editable rather than being unnecessarily converted into outlines. |
+| E79 | Font embedding | Fonts MUST be embedded in exported PDF files when supported by the export format. |
+| E80 | Raster integrity | Raster images MUST retain sufficient resolution and MUST NOT be artificially upscaled to simulate quality. |
+| E81 | File consistency | PNG and vector exports MUST contain the same data, annotations, labels, and layout. |
+| E82 | File validation | Exported files MUST be opened and inspected to detect clipping, missing glyphs, rendering errors, and corrupted content. |
+| E83 | File naming | Figure files SHOULD use descriptive, sequential, and consistent filenames. |
+
+# 13. Scientific integrity
+
+| ID | Requirement | Acceptance criterion |
+|---|---|---|
+| E84 | Honest representation | Visual encoding MUST accurately represent the underlying measurements. |
+| E85 | Selective exclusion | Excluded observations MUST have a documented scientific or methodological justification. |
+| E86 | Image manipulation | Scientific images MUST NOT be selectively altered to conceal, fabricate, or exaggerate evidence. |
+| E87 | Reproducibility | Figures SHOULD be reproducible from the documented source data and plotting code. |
+| E88 | Consistency | All reported numerical values MUST agree with the underlying analytical results. |
+| E89 | Unsupported conclusions | Figures MUST NOT imply conclusions that are unsupported by the displayed evidence. |
+| E90 | Final verification | An agent MUST verify that the delivered figure is the final inspected version, not an earlier intermediate export. |
+
+# 14. Final acceptance procedure
+
+Before accepting a figure, the agent MUST perform the following checks:
+
+1. Verify that the scientific question is identifiable.
+2. Verify that the chart type is appropriate.
+3. Verify that the data and statistical calculations are correct.
+4. Verify that axes, units, and transformations are explicit.
+5. Verify that annotations and legends are accurate.
+6. Verify that uncertainty and sample sizes are appropriately represented.
+7. Verify that colours and visual encodings are accessible.
+8. Verify that labels and fonts remain readable at publication size.
+9. Verify that captions document the analytical methods and provenance.
+10. Verify that PNG and vector exports are valid.
+11. Open and visually inspect the final exported files.
+12. Recheck every applicable requirement ID.
+
+## Acceptance rule
+
+A figure is ACCEPTED only when:
+
+- Every applicable requirement passes.
+- Every inapplicable requirement is explicitly treated as N/A.
+- No scientific integrity violation remains.
+- All required export files exist.
+- The final written files have been visually inspected.
+
+A figure is REJECTED if any applicable mandatory requirement fails.
+
+The agent MUST correct and regenerate rejected figures before delivery.
+
+Aesthetic preference MUST NOT override scientific accuracy, statistical validity, or data integrity.

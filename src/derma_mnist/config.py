@@ -18,7 +18,14 @@ ROOT = project_root()
 MODELING_CONTRACT_PATH = PACKAGE / "model_contract.yaml"
 DATA_CONTRACT_PATH = PACKAGE / "data_contract.yaml"
 
+DATA_DIR = ROOT / "data"
 CACHE = ROOT / ".cache" / "dermamnist"
+
+# DermaMNIST index table and aligned uint8 NHWC images (stage 01).
+RAW_PARQUET = DATA_DIR / "raw_images.parquet"
+RAW_IMAGES_NPY = DATA_DIR / "raw_images.npy"
+# Local copy of the user-supplied MedMNIST 28×28 archive.
+DERMAMNIST_NPZ = DATA_DIR / "dermamnist.npz"
 
 RAW_COLUMNS = ["image_id", "label", "derma_split"]
 

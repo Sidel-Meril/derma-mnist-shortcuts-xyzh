@@ -1,0 +1,239 @@
+---
+description: Plots required before a data-quality decision (RFC 2119)
+globs:
+    - "notebooks/data-quality-audit.ipynb"
+alwaysApply: false
+---
+# Integrity plots
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY in this document are to be interpreted as described in RFC 2119.
+
+A decision about dataset quality, image validity, class coverage, class imbalance, lesion independence, or preprocessing integrity MUST be supported by the plots below.
+
+The audit notebook MUST render every plot whose required roles exist in the data contract. Each figure MUST use the stated axes and transformation. A project MAY add plots. It MUST NOT drop a plot from this table when the roles required to draw it exist in the contract.
+
+A plot whose required role is absent MUST be skipped and named in the audit, together with the missing role. If a plot is required to verify a Critical integrity property, the missing role MUST also be reported as NOT_VERIFIABLE.
+
+Plots MUST be computed from the actual dataset. Synthetic data MUST NOT be used to populate integrity plots.
+
+Plots MUST identify the dataset version, resolution, and split they represent. Original DermaMNIST, DermaMNIST-C, and DermaMNIST-E MUST NOT be silently combined.
+
+## Roles
+
+Roles are the same ones as in the integrity checks:
+
+| Role | Meaning |
+|---|---|
+| image | The RGB dermatological image. |
+| image ID | Unique identifier for an individual image. |
+| lesion ID | Identifier for an individual skin lesion. |
+| patient ID | Identifier for a patient, when available. |
+| split | Dataset partition: train, validation, or test. |
+| label | Diagnostic category assigned to an image. |
+| metadata | Additional attributes, such as age, sex, and localization. |
+| resolution | Image width, height, and channel count. |
+| pixel value | Numeric intensity of an image pixel or color channel. |
+| transform | Image preprocessing or augmentation operation. |
+| prediction | Model prediction, when model evaluation is part of the audit. |
+| metric | Classification performance measure. |
+
+The project MUST bind each role to its corresponding data contract field, array, or metadata column.
+
+The project MUST use the official DermaMNIST class mapping:
+
+| Label | Code | Diagnostic category |
+|---|---|---|
+| 0 | akiec | Actinic keratoses and intraepithelial carcinoma |
+| 1 | bcc | Basal cell carcinoma |
+| 2 | bkl | Benign keratosis-like lesions |
+| 3 | df | Dermatofibroma |
+| 4 | nv | Melanocytic nevi |
+| 5 | vasc | Vascular lesions |
+| 6 | mel | Melanoma |
+
+Class labels MUST be displayed using both their numeric IDs and diagnostic names.
+
+## Plot requirements
+
+| Plot | X-axis | Y-axis | Transformation | Data source | Annotations | Purpose |
+|---|---|---|---|---|---|---|
+| (A) Missing values by metadata column | Metadata column name | Percent missing (%) | None | `isna().mean()` per metadata column | Contract columns with `nullable: false` marked | Which metadata fields are incomplete. |
+| (B) Metadata missingness heatmap | Sample index | Metadata column | Binary missing vs present | Sample of `isna()` | Missingness clusters | Whether missing metadata occurs systematically across samples. |
+| (C) Samples per split | Split | Number of images | None | Number of images in train, validation, and test | Expected counts for the declared dataset version | Whether split sizes match the dataset contract. |
+| (D) Image-label alignment | Split | Number of images and labels | Grouped bars | Image and label array lengths per split | Difference between image and label counts | Whether every image has a corresponding label. |
+| (E) Image resolution distribution | Resolution (width × height) | Number of images | Group by dimensions | Image array shapes or image metadata | Expected resolution from the contract | Whether images use the declared resolution consistently. |
+| (F) Pixel intensity distribution | Pixel intensity (0–255) | Frequency | Separate histograms for R, G, and B; optionally normalized to [0,1] | Sample of decoded RGB images from each split | Mean, median, and clipping percentages per channel | Whether pixel intensities and color channels are valid and consistent. |
+| (G) Image-level brightness and contrast | Mean image intensity | Number of images | Per-image mean and standard deviation | Sample or all decoded images | Mean, median, and extreme quantiles | Whether images have abnormal brightness or contrast. |
+| (H) Representative image montage | Diagnostic class | Image samples | Grid of original RGB images | Random or reproducibly sampled images, grouped by label and split | Image ID, lesion ID when available, and class name | Whether every class contains visually plausible examples. |
+| (I) Image quality indicators | Quality measure | Number of images | Histograms or boxplots | Per-image blur, saturation, clipping, and contrast measurements | Thresholds used to flag suspicious images | Whether corrupt, degraded, or unusual images are present. |
+| (J) Exact duplicate count | Duplicate category | Number of image pairs or records | None | Exact pixel hashes or canonical decoded image hashes | Within-split and cross-split duplicates distinguished | Whether exact duplicate images exist and where they occur. |
+| (K) Near-duplicate similarity | Similarity score | Number of image pairs | Perceptual hash distance or image embedding similarity | Candidate image pairs, including cross-split pairs | Similarity threshold and identified candidate pairs | Whether visually similar images may represent the same lesion. |
+| (L) Lesion overlap across splits | Split combination | Number of shared lesions | Set intersection or UpSet plot | Lesion ID grouped by split | Train–validation, train–test, validation–test, and three-way overlap | Whether the same lesion occurs in multiple partitions. |
+| (M) Patient overlap across splits | Split combination | Number of shared patients | Set intersection or UpSet plot | Patient ID grouped by split | Pairwise and multi-way intersections | Whether patient-level leakage exists. |
+| (N) Images per lesion | Number of images per lesion | Number of lesions | Histogram; log scale MAY be used | Grouped image counts by lesion ID | Mean, median, maximum, and extreme lesions | Whether lesions have multiple associated images and whether image counts are highly uneven. |
+| (O) Class distribution by split | Diagnostic class | Number of images | Grouped bars; separate percentage view | Label counts grouped by split | Counts and percentages for all seven classes | Class imbalance and class coverage in train, validation, and test. |
+| (P) Class proportion comparison | Diagnostic class | Percentage of images (%) | Normalized stacked bars or grouped bars | Label proportions within each split | Difference from training proportions | Whether class composition changes between partitions. |
+| (Q) Label consistency per lesion | Diagnostic class or consistency status | Number of lesions | Count lesions by unique label count | Lesion ID and label | Lesions with more than one diagnostic label highlighted | Whether images of the same lesion have conflicting annotations. |
+| (R) Metadata distribution | Metadata value | Number of images | Histograms for numeric fields and bar charts for categorical fields | Available metadata, grouped by split or class | Missing values and unusual categories | Whether metadata is incomplete, imbalanced, or inconsistent. |
+| (S) Metadata vs diagnostic class | Diagnostic class | Metadata category or numeric value | Grouped bars, boxplots, or heatmap | Metadata and labels | Sample counts per group | Whether metadata characteristics differ between diagnostic classes. |
+| (T) Image embedding projection by label | Embedding dimension 1 | Embedding dimension 2 | PCA or UMAP using a fixed image embedding model | Image embeddings from a documented feature extractor | Color by diagnostic class; class names in legend | Whether image representations show class structure or unusual clusters. |
+| (U) Image embedding projection by split | Embedding dimension 1 | Embedding dimension 2 | Same projection and feature extractor as (T) | Image embeddings from all declared splits | Color by train, validation, and test | Whether suspicious split-specific clusters or distribution shifts exist. |
+| (V) Preprocessing comparison | Transformation stage | Image samples | Original, resized, normalized, and model-ready representations | Same image before and after each preprocessing step | Resolution, pixel range, and channel ordering | Whether preprocessing preserves the intended image content. |
+| (W) Augmentation examples | Augmentation operation | Image samples | Original and augmented image pairs | Training images only | Operation names and transformation parameters | Whether augmentation produces valid images without destroying diagnostic features. |
+| (X) Per-class image quality | Diagnostic class | Quality score | Boxplots or violin plots for blur, brightness, contrast, and saturation | Image quality measurements grouped by label | Median, IQR, and outlier points | Whether some classes systematically contain lower-quality images. |
+| (Y) Per-class pixel distribution | Diagnostic class | Mean or distribution of pixel intensity | Boxplots or density plots, separated by color channel | Per-image channel statistics grouped by label | Class medians and IQR | Whether diagnostic classes differ in color characteristics or acquisition conditions. |
+| (Z) Outlier image gallery | Outlier score or quality criterion | Image samples | Ranked image gallery | Images flagged by quality checks, anomaly detection, or embedding distance | Image ID, split, label, and anomaly reason | Which images are responsible for unusual quality or representation statistics. |
+| (AA) Model error distribution | Diagnostic class | Number of predictions | Confusion matrix, row-normalized and count views | Predictions and true labels on validation or test | Correct and incorrect predictions, class counts | Which diagnostic classes are confused by the trained model. |
+| (AB) Per-class model performance | Diagnostic class | Precision, recall, and F1 | Grouped bars | Evaluation predictions and labels | Support per class and metric definition | Whether improvements benefit minority classes or only dominant classes. |
+
+## Plot-specific rules
+
+### (A)–(B) Metadata completeness
+
+Missingness MUST be computed separately for every available metadata field.
+
+Missing image pixels MUST NOT be confused with missing metadata.
+
+A field declared nullable MUST NOT be marked as an error solely because values are absent.
+
+The audit MUST distinguish:
+- Missing metadata.
+- Unknown or undocumented categories.
+- Explicit placeholder values.
+- Invalid values.
+
+### (C)–(E) Dataset structure
+
+Split sizes MUST be compared against the expected configuration for the selected dataset version.
+
+The expected counts for the original DermaMNIST and DermaMNIST-C MUST NOT be interchanged.
+
+Image and label arrays MUST be counted independently before training.
+
+### (F)–(I) Image integrity
+
+Pixel intensity plots SHOULD be computed per channel and per split.
+
+If images have already been normalized, the audit MUST distinguish normalized pixel values from original source intensities.
+
+Image-level quality measurements SHOULD be computed before and after preprocessing when this helps detect information loss.
+
+The image quality thresholds MUST be documented. A flagged image is not automatically a corrupt image.
+
+The representative image montage MUST include all seven diagnostic classes. Minority classes MUST NOT be omitted because they contain fewer images.
+
+Where possible, examples SHOULD be balanced by class rather than sampled according to the dataset's original class frequencies.
+
+### (J)–(N) Duplicate and leakage integrity
+
+Exact duplicate detection and lesion-level overlap detection MUST be treated as different checks.
+
+The existence of multiple images of one lesion is not automatically a duplication error.
+
+Plot (L) MUST be rendered whenever lesion identifiers and split assignments are available.
+
+For original DermaMNIST, the plot MUST explicitly identify cross-split lesion overlap.
+
+For DermaMNIST-C, the plot MUST verify that lesion identifiers do not intersect across train, validation, and test.
+
+A dataset without lesion identifiers MUST NOT be visually or statistically declared lesion-independent.
+
+Patient overlap SHOULD also be checked when patient identifiers are available.
+
+Near-duplicate detection MUST show its similarity method and threshold. Similarity alone MUST NOT be used to automatically remove images.
+
+### (O)–(Q) Class distribution and annotation integrity
+
+The class distribution MUST include all seven diagnostic classes, even when a class has zero images in a split.
+
+Both absolute counts and percentages MUST be presented.
+
+Class distribution MUST be evaluated separately for train, validation, and test.
+
+Plot (Q) MUST distinguish legitimate multiple images of one lesion from conflicting diagnostic labels.
+
+The project MUST NOT interpret a class imbalance as an annotation error without additional evidence.
+
+### (R)–(S) Metadata integrity
+
+Only metadata fields available in the declared data contract MUST be plotted.
+
+Numeric and categorical metadata MUST use appropriate transformations.
+
+For numeric metadata, the project SHOULD show missingness and unusual values.
+
+For categorical metadata, the project SHOULD show category counts and missing values.
+
+Metadata distributions MUST NOT be interpreted as representative of population-level disease prevalence without supporting evidence.
+
+### (T)–(U) Representation and distribution
+
+PCA or UMAP plots SHOULD use a fixed and documented feature extractor.
+
+The same embedding model, preprocessing, dimensionality-reduction configuration, and random seed MUST be used when comparing splits.
+
+The embedding model MUST NOT be fitted using test labels or test performance.
+
+A projection is an exploratory visualization. Apparent overlap or separation MUST NOT be treated as proof of generalization, data leakage, or clinical similarity.
+
+### (V)–(W) Preprocessing and augmentation
+
+The preprocessing comparison MUST show the original image and its model-ready representation.
+
+The audit MUST report:
+- Input resolution.
+- Output resolution.
+- Color channel ordering.
+- Pixel intensity range.
+- Normalization parameters.
+- Interpolation method.
+
+Augmentation examples MUST originate from training images.
+
+Validation and test images MUST NOT receive stochastic training augmentations.
+
+Augmentation MUST NOT produce invalid pixel values, unintended color transformations, or image artifacts that materially alter diagnostic features.
+
+### (X)–(Z) Quality anomalies
+
+Quality and anomaly scores MUST be computed using documented algorithms and thresholds.
+
+An anomaly score MUST NOT automatically imply that an image is erroneous.
+
+The outlier gallery SHOULD show examples of:
+- Extreme brightness or darkness.
+- Strong blur.
+- Unusual saturation.
+- Clipped pixel values.
+- Suspiciously uniform images.
+- Unusual image embeddings.
+- Potential corrupted or incorrectly processed samples.
+
+A reviewer MUST distinguish true image defects from legitimate clinical variation.
+
+### (AA)–(AB) Model evaluation
+
+These plots are optional during the initial dataset audit and MUST be rendered when prediction and metric roles are included in the data contract.
+
+The confusion matrix MUST report class labels and sample counts.
+
+The per-class performance plot MUST include support for each class.
+
+Precision, recall, and F1 MUST use explicitly documented averaging and weighting rules.
+
+Macro-F1, support-weighted F1, and inverse-frequency-weighted F1 MUST NOT be treated as interchangeable.
+
+For an inverse-frequency-weighted F1, the project MUST document the exact class weights and aggregation formula.
+
+Test-set evaluation plots MUST only be generated after model selection and MUST NOT be used to select checkpoints or tune hyperparameters.
+
+## General visualization rules
+
+Every figure MUST have:
+- A descriptive title.
+- X-axis and Y-axis labels.
+- Units or value ranges where applicable.
+- A legend when multiple categories or splits are shown.
+- Sample counts supporting the figure.
+- Dataset version and resolution.
+- Split information where relevant

@@ -1,13 +1,15 @@
 ---
 description: Requirements for the raw-column data contract
-alwaysApply: true
+globs:
+    - "src/data_contract.yaml"
+alwaysApply: false
 ---
 
 # Data contract
 
 The key words MUST, MUST NOT, SHOULD, and MAY are used as in RFC 2119.
 
-`src/<package>/data_contract.yaml` is the raw-column contract. `src/<package>/data_contract.py` loads it as `DataContract`.
+`src/data_contract.yaml` is the raw-column contract. `src/data_contract.py` loads it as `DataContract`.
 
 - The YAML MUST contain `version`, `query`, and `columns`.
 - The YAML MUST NOT use `key`, `target`, `features`, `log`, or `role`.
@@ -21,6 +23,9 @@ The key words MUST, MUST NOT, SHOULD, and MAY are used as in RFC 2119.
 - A `num` step MUST be `to_int` or `fillna(<number>)`.
 - A `query` step MUST match `<column> == '<literal>'` and MUST set `value`. `value: "pd.NA"` MUST become a missing value.
 - A `map` step MUST use `${<column>.values}` and MAY set `fallback`. The token MUST resolve to that column's `values` or its one-key map.
-- `apply` MUST return only the contract columns, in YAML order.
-- `validate` MUST check the applied frame with pandera: dtype, nullability, and allowed outputs from `values` or from the map's output labels. It MUST return that frame.
+- `apply` MUST process source columns and MUST return only the contract columns, in YAML order. It MUST NOT call `validate`.
+- After a frame is uploaded, the caller MUST validate it with `contract.validate(contract.apply(frame))`.
+- A column MAY set pandera check keys. A key MUST be a built-in `Check` name or a schema property, including `greater_than`, `greater_than_or_equal_to`, `less_than`, `less_than_or_equal_to`, `equal_to`, `not_equal_to`, `in_range`, `isin`, `notin`, `str_matches`, `str_contains`, `str_startswith`, `str_endswith`, `str_length`, and `unique`. The wrapper MUST pass those keys to pandera. The YAML MUST NOT contain a `checks` list.
+- `validate` MUST run that pandera schema and MUST return its frame. It MUST NOT run a second check list.
+- A contract check MUST be a property of the column values. Sorting the applied frame on a contract column MUST NOT change the result.
 - `apply` MUST NOT build the modeling matrix. Model inputs come from the model contract.

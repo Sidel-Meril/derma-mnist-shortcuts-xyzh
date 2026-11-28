@@ -1,0 +1,267 @@
+---
+description: Required integrity checks for any data project (RFC 2119)
+globs:
+    - "notebooks/data-quality-audit.ipynb"
+    - "src/data_contract.yaml"
+alwaysApply: false
+---
+---
+description: Required integrity checks for DermaMNIST image classification projects (RFC 2119)
+globs:
+    - "notebooks/data-quality-audit.ipynb"
+    - "src/dermamnist_data_contract.yaml"
+alwaysApply: false
+---
+
+# DermaMNIST integrity checks
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY in this document are to be interpreted as described in RFC 2119.
+
+These checks are the basic required integrity standard for any project using DermaMNIST.
+
+A project MUST run every applicable check before training, evaluation, or any downstream research decision.
+
+A project MUST NOT downgrade a Critical check to a lower severity.
+
+A Critical failure MUST block model training or evaluation until it is resolved. A Critical check that cannot be verified MUST be explicitly reported as NOT_VERIFIABLE and MUST block any claim that the dataset is leakage-free.
+
+High and Medium findings MUST be recorded. They MAY be corrected without discarding the entire dataset when affected samples remain usable.
+
+Informational findings MUST be stated next to any interpretation they affect.
+
+Roles come from the data contract, not from a dataset. A project MUST bind each role to the contract field, array, or metadata column that plays it, and MUST keep the check, condition, and severity when its name changes.
+
+A check whose role is absent from the contract MUST still be reported, with `n_fail` 0 and a detail explaining that the role is absent. If the missing role is necessary to verify a Critical property, the status MUST be `NOT_VERIFIABLE`, not `PASS`.
+
+## Dataset identity and scope
+
+The project MUST explicitly identify the DermaMNIST dataset version being used:
+
+- Original DermaMNIST.
+- DermaMNIST-C (corrected).
+- DermaMNIST-E (extended).
+
+These versions MUST NOT be silently mixed.
+
+The project MUST record:
+- Dataset name and version.
+- Source repository and download URL.
+- Download date.
+- Dataset file name.
+- File checksum (MD5 or SHA-256).
+- Image resolution.
+- Number of image samples.
+- Number of classes.
+- Split configuration.
+- Label mapping.
+- Dataset license.
+
+The original DermaMNIST contains 10,015 RGB dermatoscopic images and seven diagnostic classes.
+
+The standard MedMNIST distribution provides image resolutions of 28, 64, 128, and 224 pixels.
+
+For the original 28 × 28 version, the published split is:
+
+| Split | Expected samples |
+|---|---:|
+| Train | 7,007 |
+| Validation | 1,003 |
+| Test | 2,005 |
+| Total | 10,015 |
+
+DermaMNIST-C has a different split:
+
+| Split | Expected samples |
+|---|---:|
+| Train | 8,215 |
+| Validation | 573 |
+| Test | 1,227 |
+| Total | 10,015 |
+
+The contract MUST use the counts corresponding to the selected dataset version and resolution. It MUST NOT assume that all versions have identical split sizes.
+
+## Evidence
+
+A project MUST rank evidence in this order:
+
+1. Dataset documentation and original scientific publications for schema, image characteristics, labels, split definitions, and known quality issues.
+2. Official dataset repositories and metadata files for file structure, identifiers, and sample-to-source-image mappings.
+3. Data quality practices: completeness, uniqueness, pixel validity, label validity, group separation, and distribution monitoring.
+4. Third-party notebooks and forum discussions MAY illustrate checks but MUST NOT override official documentation or the data contract.
+
+The following sources are primary references:
+
+- MedMNIST documentation: https://medmnist.com/
+- MedMNIST repository: https://github.com/MedMNIST/MedMNIST
+- Original dataset: https://zenodo.org/records/10519652
+- Corrected datasets: https://zenodo.org/records/12739457
+- Dataset quality investigation: https://doi.org/10.1038/s41597-025-04382-5
+
+## Stages
+
+The audit MUST proceed in this order. A later stage MUST NOT hide a failure from an earlier stage.
+
+1. Dataset identity, version, provenance, and file integrity.
+2. Schema, array structure, image dimensions, and data types.
+3. Image-label alignment and sample completeness.
+4. Pixel validity, image decoding, and numerical ranges.
+5. Identifiers and metadata integrity.
+6. Exact image duplicates, followed by visual near-duplicates.
+7. Lesion-level and patient-level separation across splits.
+8. Label validity, normalization, and consistency for one lesion.
+9. Image quality, artifacts, and suspicious samples.
+10. Class distribution and imbalance across train, validation, and test.
+11. Image preprocessing and augmentation integrity.
+12. Training/evaluation separation and metric reproducibility.
+
+## Roles
+
+| Role | Meaning |
+|---|---|
+| image | The actual RGB dermatological image. |
+| image ID | Unique identifier for an individual image. |
+| lesion ID | Identifier for a particular skin lesion, potentially associated with multiple images. |
+| patient ID | Identifier for a patient, when available. |
+| split | Dataset partition: train, validation, or test. |
+| label | Diagnostic class assigned to an image. |
+| metadata | Additional attributes such as age, sex, localization, and source. |
+| resolution | Spatial dimensions of the image. |
+| pixel value | Numeric intensity of an image pixel or color channel. |
+| transform | Image preprocessing or augmentation operation. |
+| prediction | Model output for an image. |
+| metric | Classification performance measure. |
+
+## Integrity checks
+
+| Check | Condition / Rule | Why it matters | Role | Example | Severity / Action |
+|---|---|---|---|---|---|
+| Dataset identity | Dataset version, source, resolution, and license match the declared contract. | Different versions have different split configurations and properties. | dataset | `dataset_version == contract.dataset_version` | Critical. Stop if dataset identity is unknown or inconsistent. |
+| File integrity | Dataset archive exists and its checksum matches the expected artifact. | Prevents corrupted, incomplete, or unintentionally modified datasets. | dataset | `sha256(file)` against recorded checksum | Critical. Re-download or investigate. |
+| NPZ schema | Expected arrays are present: `train_images`, `train_labels`, `val_images`, `val_labels`, `test_images`, `test_labels`. | Missing arrays invalidate the dataset structure. | image, label, split | `np.load(path).files` | Critical. Fail if required arrays are absent. |
+| Image shape | Image arrays have the expected shape: N × H × W × 3. | Incorrect dimensions or channel ordering can invalidate model input. | image, resolution | `images.shape` | Critical. Compare with the contract. |
+| Image dtype | Image arrays use the expected numeric dtype, normally `uint8` for the distributed NPZ files. | Unexpected types may indicate incorrect loading or preprocessing. | image, pixel value | `images.dtype` | High. Investigate unexpected conversions. |
+| Image-label alignment | Number of images equals number of labels within every split. | Misalignment assigns incorrect diagnoses to images. | image, label, split | `len(images) == len(labels)` | Critical. Stop if lengths differ. |
+| Sample counts | Number of samples matches the declared split configuration for the selected version. | Detects incomplete downloads, accidental sample removal, or incorrect dataset selection. | split | `len(train_images)`, etc. | High. Investigate differences. |
+| Missing images | Images contain missing, invalid, or uninitialized values. | Missing pixels can corrupt training and evaluation. | image | `np.isnan(images).sum()` | Critical. Quarantine invalid samples. |
+| Pixel range | Pixel intensities fall within the expected range, normally [0, 255] for original `uint8` images. | Incorrect normalization or scaling may silently damage inputs. | pixel value | `images.min(), images.max()` | Critical. Investigate unexpected ranges. |
+| Constant images | An image is entirely black, entirely white, or contains constant pixel values. | May indicate failed decoding or corrupted samples. | image | `images.std(axis=(1,2,3)) == 0` | High. Inspect and quarantine confirmed corrupt images. |
+| Channel integrity | All RGB images contain three valid channels in the expected order. | A grayscale/RGB mismatch can silently invalidate preprocessing. | image | `images.shape[-1] == 3` | Critical. Correct the loading pipeline. |
+| Image decoding | Every image can be interpreted and visualized correctly. | Corrupted or incorrectly decoded images can produce misleading predictions. | image | Batch visualization and decoding checks | Critical. Quarantine failed samples. |
+| Missing label | A sample has no diagnostic label. | Supervised classification requires a valid target. | label | `np.isnan(labels).sum()` | Critical. Exclude or quarantine the sample. |
+| Label domain | Labels belong to the seven declared diagnostic categories: 0–6. | Unknown labels can invalidate classification targets. | label | `set(np.unique(labels)) <= set(range(7))` | Critical. Stop if unexpected labels exist. |
+| Label shape | Labels have the expected shape N × 1 or the explicitly documented equivalent. | Incorrect target dimensions may cause training or metric errors. | label | `labels.shape` | High. Normalize shape consistently. |
+| Label normalization | Labels map consistently to the official diagnostic categories. | Incorrect mappings produce systematically wrong disease predictions. | label | Compare unique labels with contract mapping | Critical. Do not infer or silently remap unknown labels. |
+| Image ID uniqueness | Individual image identifiers are unique unless the source documentation explicitly allows repeated records. | Duplicate records can inflate sample counts. | image ID | `duplicated(image_id)` | High. Inspect repeated identifiers. |
+| Lesion ID completeness | Every image can be linked to a lesion identifier when the source metadata provides one. | Lesion-level grouping is necessary to detect leakage across splits. | lesion ID | Null count on lesion ID | High. Recover source metadata or report that group leakage cannot be verified. |
+| Exact image duplicates | Identical decoded pixel arrays or image hashes occur more than once. | Exact duplicates can inflate evaluation performance. | image | SHA-256 of canonical decoded image arrays | High. Inspect duplicates and their split membership. |
+| Near-duplicate images | Visually similar images occur under different image IDs. | Different crops, magnifications, or image transformations may represent the same lesion. | image, image ID | Perceptual hash or image embedding similarity | High. Review candidate pairs manually. Do not automatically remove based only on similarity. |
+| Lesion-level split leakage | The same lesion ID appears in more than one of train, validation, and test. | A model may recognize a lesion already seen during training instead of generalizing to unseen lesions. | lesion ID, split | Group lesion IDs by split and check intersections | Critical. Reassign all images of a lesion to one partition. |
+| Patient-level split leakage | The same patient ID appears in different partitions, when patient identifiers are available. | Multiple lesions from one patient may introduce patient-specific information. | patient ID, split | Set intersection of patient IDs across partitions | Critical for patient-independent evaluation. Otherwise report as unavailable. |
+| Split integrity | Every image belongs to exactly one declared partition. | Prevents accidental overlap and inconsistent evaluation. | image ID, split | Compare image ID sets across partitions | Critical. Stop if an image occurs in multiple splits. |
+| Lesion-label consistency | Images of the same lesion have conflicting diagnostic labels. | Conflicting labels may indicate annotation or metadata errors. | lesion ID, label | `groupby(lesion_id).nunique(label)` | High. Investigate source annotations. Do not invent a replacement label. |
+| Metadata validity | Metadata values follow the documented types and allowed categories. | Incorrect metadata can corrupt stratification and subgroup analysis. | metadata | Validate age, sex, localization, and diagnosis fields | Medium. Standardize known variants and flag invalid values. |
+| Missing metadata | Metadata fields are unexpectedly empty or have changed missingness rates. | Missing metadata may affect subgroup analysis and reproducibility. | metadata | `isna().mean()` per metadata column | Medium. Investigate. Nullable fields MUST NOT automatically be treated as errors. |
+| Image artifacts | Images contain hair, rulers, color charts, borders, watermarks, excessive darkness, or other artifacts. | Models may learn acquisition artifacts instead of diagnostic features. | image | Visual inspection and artifact-detection reports | Medium. Report findings. Do not automatically remove clinically relevant information. |
+| Image resolution consistency | All samples in a split use the declared resolution. | Mixed resolutions can create inconsistent model input and unintended resampling. | resolution | `images.shape[1:3]` | High. Standardize using the declared pipeline. |
+| Class distribution | Class counts and proportions are computed separately for train, validation, and test. | Severe imbalance affects optimization and metric interpretation. | label, split | `np.unique(labels, return_counts=True)` | High. Report counts and proportions for all seven classes. |
+| Missing classes in a split | One or more diagnostic classes are absent from a required evaluation partition. | Per-class performance cannot be evaluated for absent classes. | label, split | Compare observed labels with the seven-class list | High. Report explicitly. Do not silently omit a class from metrics. |
+| Distribution shift | Class proportions differ substantially between training, validation, and test. | Changes in class composition can affect measured performance. | label, split | Per-class proportion comparison | Medium. Investigate and report. Do not rebalance test data after inspecting outcomes. |
+| Normalization leakage | Mean, standard deviation, or other learned preprocessing parameters are calculated using validation or test images. | Evaluation data influence training transformations. | image, split, transform | Fit normalization statistics on train only | Critical. Refit using training data only. |
+| Augmentation leakage | Random augmentation is applied to validation/test data or augmented copies cross partitions. | Evaluation becomes inconsistent or contaminated by training transformations. | image, split, transform | Inspect transform pipeline and sample provenance | Critical. Apply stochastic augmentation to training only. |
+| Resizing consistency | All images are resized with the same documented interpolation and aspect-ratio policy. | Different resize strategies can change visual features and model behavior. | image, resolution, transform | Inspect preprocessing configuration | High. Standardize and document. |
+| Color normalization | RGB conversion, channel ordering, scaling, and normalization are consistent across splits. | Color information is important in dermatological classification. | image, transform | Verify preprocessing pipeline | High. Correct inconsistencies. |
+| Sampling leakage | Oversampling, undersampling, or class-weight calculations use test or validation labels to construct the training sampler. | Evaluation information influences training. | label, split | Calculate sampling weights from train labels only | Critical. Recalculate from training data. |
+| Preprocessing reproducibility | The same deterministic preprocessing configuration is used for training and evaluation, excluding training-only augmentation. | Different image transformations make results difficult to reproduce. | transform | Versioned preprocessing configuration | High. Record and standardize. |
+| Evaluation contamination | Test images or test labels are used for checkpoint selection, hyperparameter tuning, or repeated model optimization. | Test performance becomes optimistically biased. | split, prediction, metric | Audit training and evaluation workflow | Critical. Keep test evaluation isolated. |
+| Metric definition | Classification metrics use explicitly documented averaging and weighting rules. | Macro-F1, weighted-F1, and inverse-frequency-weighted F1 are not interchangeable. | metric, label | Record per-class precision, recall, F1, and aggregation formula | High. Define before comparing models. |
+| Reproducibility | Random seeds, dataset checksums, split definitions, model configuration, and preprocessing settings are recorded. | Results must be reproducible across runs. | dataset, split, transform | Experiment configuration and run metadata | Medium. Record missing details. |
+| Sampling caveat | The dataset is interpreted as representative of real-world disease prevalence. | A curated research dataset does not necessarily represent the clinical population. | stated on audit output | Informational result | Informational. Report benchmark performance as dataset-specific, not population-level diagnostic performance. |
+
+## Label mapping
+
+The project MUST use the official seven-class DermaMNIST mapping:
+
+| Label | Code | Diagnostic category |
+|---|---|---|
+| 0 | akiec | Actinic keratoses and intraepithelial carcinoma |
+| 1 | bcc | Basal cell carcinoma |
+| 2 | bkl | Benign keratosis-like lesions |
+| 3 | df | Dermatofibroma |
+| 4 | nv | Melanocytic nevi |
+| 5 | vasc | Vascular lesions |
+| 6 | mel | Melanoma |
+
+A project MUST NOT silently change class indices or use a different mapping in training and evaluation.
+
+## Dataset-specific cautions
+
+### 1. Known lesion-level data leakage in original DermaMNIST
+
+The original DermaMNIST split contains images of the same lesion in different partitions.
+
+The source HAM10000 dataset contains 10,015 images corresponding to 7,470 unique lesions.
+
+A published investigation found the following cross-partition overlaps:
+
+| Partition overlap | Images involved | Lesions involved |
+|---|---:|---:|
+| Train–Test | 886 | 641 |
+| Train–Validation | 440 | 332 |
+| Validation–Test | 128 | 113 |
+| Train–Validation–Test | 51 | 40 |
+
+These overlaps MUST be treated as a Critical integrity issue when evaluating generalization to unseen lesions.
+
+The original DermaMNIST MUST NOT be described as lesion-independent.
+
+### 2. DermaMNIST-C
+
+DermaMNIST-C is the corrected version that moves images of lesions shared with the training partition into training.
+
+The resulting split contains:
+
+- Training: 8,215 images.
+- Validation: 573 images.
+- Test: 1,227 images.
+
+A project using DermaMNIST-C SHOULD use its accompanying metadata file to verify image-to-lesion mappings and split integrity.
+
+The project MUST NOT assume that corrected split sizes match the original DermaMNIST.
+
+### 3. Duplicate detection
+
+Exact pixel duplicates are not sufficient to identify all repeated lesions.
+
+The audit SHOULD combine:
+
+- Source image identifiers.
+- Lesion identifiers.
+- Exact pixel hashes.
+- Perceptual hashes.
+- Image embedding similarity.
+
+A near-duplicate candidate MUST be reviewed before being removed or reassigned.
+
+### 4. Resolution and information loss
+
+The 28 × 28 version is a heavily downsampled representation of the original dermatoscopic images.
+
+Increasing the resolution of an already downsampled image MUST NOT be described as recovering the original visual information.
+
+A project SHOULD record whether it uses 28 × 28, 64 × 64, 128 × 128, or 224 × 224 images.
+
+Results obtained at different resolutions MUST be reported separately.
+
+### 5. Class imbalance
+
+DermaMNIST is significantly imbalanced across its seven diagnostic classes.
+
+The project SHOULD report the class distribution before training and evaluate each class independently.
+
+Class weighting, Focal Loss, WeightedRandomSampler, or other imbalance-handling strategies MUST be derived exclusively from training data.
+
+A project MUST NOT use test-set class frequencies to optimize the training sampler or select model parameters.
+
+### 6. Clinical interpretation
+
+DermaMNIST is a research benchmark for image classification

@@ -1,5 +1,16 @@
+# Source-column contract. dtype stays integer, string, or numeric.
+# Column constraints are pandera keys. The wrapper does not keep a checks list.
+# Ancestor: pandera schema inference on data/raw_images.parquet.
+# The frozen wrapper enforces dtypes, nullability, and values/value_map only.
+# Image-array integrity (NPZ schema, pixels, duplicates, lesion leakage) stays
+# in notebooks/data-quality-audit.ipynb so those rows remain visible.
+schema_type: dataframe
+api: pandas
 version: 1
-query: https://zenodo.org/records/10519652/files/dermamnist.npz
+query: data/raw_images.parquet
+strict: true
+coerce: true
+ordered: true
 
 columns:
 

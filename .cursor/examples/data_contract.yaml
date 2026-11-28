@@ -1,0 +1,111 @@
+# Source-column contract. dtype stays integer, string, or numeric.
+# Column constraints are pandera keys. The wrapper does not keep a checks list.
+# Ancestor: pandera schema inference on national_generation_capacity_stacked.
+# Integrity checks stop at missing measure: capacity is nullable, so later
+# sign and code checks stay in the audit notebook.
+schema_type: dataframe
+api: pandas
+version: 1
+query: data/national_generation_capacity_stacked.parquet
+strict: true
+coerce: true
+ordered: true
+
+columns:
+  ID:
+    dtype: integer
+    nullable: false
+    sources: ["ID"]
+
+  technology:
+    dtype: string
+    nullable: false
+    sources: ["technology"]
+    transform:
+      - str: strip
+
+  source:
+    dtype: string
+    nullable: false
+    sources: ["source"]
+    transform:
+      - str: strip
+
+  source_type:
+    dtype: string
+    nullable: false
+    sources: ["source_type"]
+    transform:
+      - str: strip
+
+  weblink:
+    dtype: string
+    nullable: true
+    sources: ["weblink"]
+    transform:
+      - str: strip
+
+  year:
+    dtype: integer
+    nullable: false
+    sources: ["year"]
+    greater_than_or_equal_to: 1990
+    less_than_or_equal_to: 2020
+
+  type:
+    dtype: string
+    nullable: false
+    sources: ["type"]
+    transform:
+      - str: strip
+
+  country:
+    dtype: string
+    nullable: false
+    sources: ["country"]
+    transform:
+      - str: strip
+
+  capacity_definition:
+    dtype: string
+    nullable: false
+    sources: ["capacity_definition"]
+    transform:
+      - str: strip
+
+  capacity:
+    dtype: numeric
+    nullable: true
+    sources: ["capacity"]
+
+  comment:
+    dtype: string
+    nullable: true
+    sources: ["comment"]
+    transform:
+      - str: strip
+
+  energy_source_level_0:
+    dtype: string
+    nullable: false
+    sources: ["energy_source_level_0"]
+
+  energy_source_level_1:
+    dtype: string
+    nullable: false
+    sources: ["energy_source_level_1"]
+
+  energy_source_level_2:
+    dtype: string
+    nullable: false
+    sources: ["energy_source_level_2"]
+
+  energy_source_level_3:
+    dtype: string
+    nullable: false
+    sources: ["energy_source_level_3"]
+
+  technology_level:
+    dtype: string
+    nullable: false
+    sources: ["technology_level"]
