@@ -22,6 +22,7 @@ stages:
       --pixels data/pixels.npy
     deps:
       - src/derma_mnist/02_engineer.py
+      - src/derma_mnist/config.py
       - src/derma_mnist/data_contract.py
       - src/derma_mnist/data_contract.yaml
       - src/derma_mnist/model_contract.py

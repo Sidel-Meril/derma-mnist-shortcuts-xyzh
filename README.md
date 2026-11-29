@@ -2,7 +2,7 @@
 
 A deep-learning copy of [dl-model-template-smbo](../dl-model-template-smbo). The task is [DermaMNIST](https://github.com/MedMNIST/MedMNIST): 10,015 dermatoscopic images from HAM10000, resized to 3×128×128 and labeled with seven diagnoses. The release is CC BY-NC 4.0. `scripts/pull_dermamnist.py` downloads the official npz from [Zenodo record 10519652](https://zenodo.org/records/10519652).
 
-The model is `sklearn.dummy.DummyClassifier(strategy="most_frequent")`. It is fit on the train labels only and ignores the pixels: every image is predicted as the train majority class, the argmax of the train class prior. On the official split that class is melanocytic nevi (4,693 of 7,007 train images). Its scores are the floor a trained model has to beat.
+The model is `sklearn.dummy.DummyClassifier(strategy="most_frequent")`. It is fit on the train labels only and ignores the pixels: every image is predicted as the train majority class, the argmax of the train class prior. On the lesion-fixed split that class is melanocytic nevi (5,309 of 8,215 train images). Its scores are the floor a trained model has to beat.
 
 ## Pipeline
 
@@ -14,7 +14,7 @@ The model is `sklearn.dummy.DummyClassifier(strategy="most_frequent")`. It is fi
 06 eval         train, test, and val metrics, per-class metrics, confusion matrices, ROC and precision-recall curves, typical errors
 ```
 
-Nothing connects to a database. The npz holds 7,007 train, 1,003 validation, and 2,005 test images. Stage 03 keeps those three sides separate. DVC remote `demo` is the local directory `dvc-remote/`. It is not an S3 bucket.
+Nothing connects to a database. The npz holds 7,007 train, 1,003 validation, and 2,005 test images, split by photo, so some lesions appear in more than one split. Stage 02 downloads the lesion map of Abhishek et al. 2025 and moves every photo of such a lesion to train, giving the DermaMNIST-C split of 8,215 train, 573 validation, and 1,227 test images (`--official-split` keeps the MedMNIST split). Stage 03 keeps those three sides separate. DVC remote `demo` is the local directory `dvc-remote/`. It is not an S3 bucket.
 
 `dvc repro` logs one Weights & Biases run. Each stage prints its name and URL, and `python -m derma_mnist.tracking` prints them again after the repro (`make dvc-repro` and the Colab notebook run it).
 

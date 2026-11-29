@@ -74,8 +74,11 @@ def test_normalized_pixels_match_contract(tmp_path: Path):
         "label",
         "label_name",
         "derma_split",
+        "derma_split_official",
+        "lesion_id",
         "pixel_mean",
     ]
+    assert batch["lesion_id"].tolist() == batch["image_id"].tolist()
     assert label_names is not None
     assert label_names[int(batch["label_name"][0])] == (
         "actinic keratoses and intraepithelial carcinoma"
@@ -101,6 +104,77 @@ def test_unknown_label_is_rejected(tmp_path: Path):
             images_path,
             tmp_path / "images.parquet",
             tmp_path / "pixels.npy",
+        )
+
+
+def _lesion_sample(tmp_path: Path) -> tuple[Path, Path, pd.DataFrame]:
+    """28 photos; lesion 1 spans train+test, lesion 2 spans val+test, the rest are single."""
+    images, labels, splits = _sample(n_per_class=4)
+    raw_path, images_path = _write_raw(tmp_path, (images, labels, splits))
+    raw = pd.read_parquet(raw_path)
+    lesion_ids = np.arange(100, 100 + len(raw))
+    train_row = int(np.flatnonzero(splits == "train")[0])
+    val_row = int(np.flatnonzero(splits == "val")[0])
+    test_rows = np.flatnonzero(splits == "test")
+    lesion_ids[[train_row, test_rows[0]]] = 1
+    lesion_ids[[val_row, test_rows[1]]] = 2
+    lesion_map = pd.DataFrame(
+        {
+            "image_id": raw["image_id"],
+            "isic_id": [f"ISIC_{i:07d}" for i in range(len(raw))],
+            "lesion_id": lesion_ids,
+        }
+    )
+    return raw_path, images_path, lesion_map
+
+
+def test_lesion_fix_moves_leaked_lesions_to_train(tmp_path: Path):
+    raw_path, images_path, lesion_map = _lesion_sample(tmp_path)
+    out_path = tmp_path / "images.parquet"
+    _stage("02_engineer.py")["run"](
+        raw_path, images_path, out_path, tmp_path / "pixels.npy", lesion_map=lesion_map
+    )
+    table = pd.read_parquet(out_path)
+
+    sides = table.groupby("lesion_id")["derma_split"].nunique()
+    assert (sides == 1).all()
+    assert set(table.loc[table["lesion_id"].isin([1, 2]), "derma_split"]) == {"train"}
+    moved = table["derma_split"] != table["derma_split_official"]
+    assert int(moved.sum()) == 3
+    assert len(table) == len(lesion_map)
+
+    split = _stage("03_split.py")["run"](out_path, tmp_path / "split.json")
+    for a, b in [("train_idx", "val_idx"), ("train_idx", "test_idx"), ("val_idx", "test_idx")]:
+        left = set(table["lesion_id"].iloc[split[a]])
+        right = set(table["lesion_id"].iloc[split[b]])
+        assert not left & right
+
+
+def test_official_split_flag_keeps_leaked_lesions(tmp_path: Path):
+    raw_path, images_path, lesion_map = _lesion_sample(tmp_path)
+    out_path = tmp_path / "images.parquet"
+    _stage("02_engineer.py")["run"](
+        raw_path,
+        images_path,
+        out_path,
+        tmp_path / "pixels.npy",
+        lesion_map=lesion_map,
+        fix_split=False,
+    )
+    table = pd.read_parquet(out_path)
+    assert (table["derma_split"] == table["derma_split_official"]).all()
+    assert table.loc[table["lesion_id"] == 1, "derma_split"].nunique() == 2
+
+
+def test_lesion_map_must_cover_every_image(tmp_path: Path):
+    raw_path, images_path, lesion_map = _lesion_sample(tmp_path)
+    with pytest.raises(ValueError, match="lesion map has no row"):
+        _stage("02_engineer.py")["run"](
+            raw_path,
+            images_path,
+            tmp_path / "images.parquet",
+            tmp_path / "pixels.npy",
+            lesion_map=lesion_map.iloc[1:],
         )
 
 
