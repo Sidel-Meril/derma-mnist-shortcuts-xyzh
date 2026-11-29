@@ -230,9 +230,9 @@ def test_cnn_builds_loaders(tmp_path: Path):
 
 
 def test_train_and_eval_loaders_keep_stored_pixels():
-    features = np.zeros((4, 3, 28, 28), dtype=np.float32)
+    features = np.zeros((5, 3, 28, 28), dtype=np.float32)
     features[0, :, 0, 0] = 1.0
-    labels = np.arange(4, dtype=np.int64)
+    labels = np.arange(5, dtype=np.int64)
     train_loader, eval_loader = CNN.data_loaders(
         features,
         labels,
@@ -241,12 +241,15 @@ def test_train_and_eval_loaders_keep_stored_pixels():
         batch_size=4,
         seed=7,
     )
+    assert train_loader.drop_last
+    assert not eval_loader.drop_last
+    assert len(train_loader) == 1
     eval_x, eval_y = next(iter(eval_loader))
     train_x, train_y = next(iter(train_loader))
     assert tuple(eval_x.shape) == (4, 3, 28, 28)
     assert tuple(train_x.shape) == (4, 3, 28, 28)
-    assert np.allclose(eval_x.numpy(), features)
-    assert np.array_equal(eval_y.numpy(), labels)
+    assert np.allclose(eval_x.numpy(), features[:4])
+    assert np.array_equal(eval_y.numpy(), labels[:4])
     assert np.allclose(train_x.numpy(), features[train_y.numpy()])
 
 
@@ -279,10 +282,11 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     assert model.backbone.fc.in_features == fresh.fc.in_features
     assert not torch.equal(model.backbone.conv1.weight, fresh.conv1.weight)
     assert all(param.requires_grad for param in model.parameters())
-    features = np.linspace(-1.0, 1.0, num=8 * 3 * 28 * 28, dtype=np.float32).reshape(
-        8, 3, 28, 28
+    # 5 rows / batch 4 leaves a size-1 train batch; drop_last keeps BatchNorm safe.
+    features = np.linspace(-1.0, 1.0, num=5 * 3 * 28 * 28, dtype=np.float32).reshape(
+        5, 3, 28, 28
     )
-    labels = np.array([0, 1, 2, 3, 4, 5, 6, 0], dtype=np.int64)
+    labels = np.array([0, 1, 2, 3, 4], dtype=np.int64)
     train_loader, eval_loader = model.data_loaders(
         features,
         labels,
@@ -291,6 +295,8 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
         batch_size=4,
         seed=0,
     )
+    assert train_loader.drop_last
+    assert len(train_loader) == 1
     batch_x, _batch_y = next(iter(eval_loader))
     assert tuple(batch_x.shape) == (4, 3, 28, 28)
     assert tuple(model(batch_x).shape) == (4, 7)

@@ -393,8 +393,9 @@ class CNN(nn.Module):
         """Weighted train loader and an ordered eval loader.
 
         Each train row is drawn with weight ``1/sqrt(n_c)``, where ``n_c`` is
-        that class's labeled-row count in ``train_y``. Train and eval rows are
-        the stored pixels.
+        that class's labeled-row count in ``train_y``. When the train set is
+        larger than ``batch_size``, the loader drops a leftover partial batch so
+        BatchNorm stays defined. Train and eval rows are the stored pixels.
         """
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")
@@ -412,6 +413,7 @@ class CNN(nn.Module):
             train_dataset,
             batch_size=batch_size,
             sampler=sampler,
+            drop_last=len(train_dataset) > batch_size,
             **loader_kwargs,
         )
         eval_loader = DataLoader(
