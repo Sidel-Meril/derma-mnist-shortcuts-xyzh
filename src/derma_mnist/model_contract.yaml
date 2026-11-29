@@ -38,10 +38,22 @@ log:
       - melanoma
       - melanocytic nevi
       - vascular lesions
+  # Split after the lesion fix in stage 02: no lesion sits in two splits.
   derma_split:
     dtype: string
     nullable: false
     categories: [train, val, test]
+  # MedMNIST split as published, before the lesion fix.
+  derma_split_official:
+    dtype: string
+    nullable: false
+    categories: [train, val, test]
+  # HAM10000 lesion number (HAM_0000118 -> 118). Without a lesion map it is
+  # image_id, so every photo is its own lesion.
+  lesion_id:
+    dtype: int
+    nullable: false
+    min: 0
   pixel_mean:
     dtype: float
     nullable: false
