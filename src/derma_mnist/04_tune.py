@@ -1,15 +1,18 @@
-"""Stage 04: Optuna search for the DermaMNIST CNN.
+"""Stage 04: Optuna search for the DermaMNIST ResNet-18.
 
 The study maximizes mean inverse-support-weighted F1 from stratified
 cross-validation on the train and test splits together. The val split is not
 read. Every trial has the same epoch budget. A fold stops early when its eval
-cross-entropy has not improved for ``patience`` epochs, and the trial score
+focal loss has not improved for ``patience`` epochs, and the trial score
 uses the restored best epoch. Optuna prunes a trial on the running mean of
-fold inverse-support-weighted F1. Trial settings are depth, width,
-dropout, learning rate, weight decay, and batch size. Trials are stored in a local
-SQLite database and resumed when that file already holds the study. When the
-stored study already has the requested number of completed trials, no new
-trials run. Tuning plots are written once the study is finished.
+fold inverse-support-weighted F1. Each trial fits a pretrained ResNet-18 and
+its new classification head on the shared loaders. Trial settings are depth,
+width, dropout, learning rate, weight decay, and batch size. Trials are stored in a local
+SQLite database and resumed when that file already holds the study. The sampler
+is rebuilt from the config seed by replaying those trials, and that seed is not
+written to the database. When the stored study already has the requested number
+of completed trials, no new trials run. Tuning plots are written once the study
+is finished.
 
 Usage::
 
@@ -36,6 +39,7 @@ import optuna
 from optuna.exceptions import ExperimentalWarning, TrialPruned
 from optuna.pruners import MedianPruner
 from optuna.samplers import TPESampler
+from optuna.search_space import IntersectionSearchSpace
 from optuna.trial import TrialState
 from optuna.visualization import (
     plot_optimization_history,
@@ -46,7 +50,7 @@ from optuna.visualization import (
 from sklearn.model_selection import StratifiedKFold
 
 from derma_mnist.config import EARLY_STOPPING_PATIENCE, MODELING_CONTRACT_PATH, RANDOM_SEED
-from derma_mnist.model import CNN, classification_scores, training_device
+from derma_mnist.model import ResNet18, classification_scores, training_device
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, log_metrics, run_config, start
 
@@ -74,6 +78,56 @@ def _save_tuning_plots(
         for plot, path in plots:
             path.parent.mkdir(parents=True, exist_ok=True)
             plot(study).write_html(path)
+
+
+def _hparams(trial: optuna.Trial) -> dict[str, float | int]:
+    return {
+        "n_hidden": trial.suggest_int("n_hidden", 1, 3),
+        "hidden_dim": trial.suggest_categorical("hidden_dim", [128, 256, 512]),
+        "dropout": trial.suggest_float("dropout", 0.0, 0.3),
+        "lr": trial.suggest_float("lr", 1e-3, 3e-3, log=True),
+        "weight_decay": trial.suggest_float("weight_decay", 1e-6, 3e-4, log=True),
+        "batch_size": trial.suggest_categorical("batch_size", [64, 128, 256]),
+    }
+
+
+def _sampler(trials: list[optuna.trial.FrozenTrial]) -> TPESampler:
+    """TPE sampler at ``RANDOM_SEED``, advanced through the stored trials.
+
+    The database keeps the trials and not this generator. Replaying them from
+    the config seed continues an uninterrupted study. The seed is not written
+    to the database.
+    """
+    sampler = TPESampler(seed=RANDOM_SEED)
+    finished = [
+        trial
+        for trial in trials
+        if trial.state in {TrialState.COMPLETE, TrialState.PRUNED, TrialState.FAIL}
+    ]
+    if not finished:
+        return sampler
+    verbosity = optuna.logging.get_verbosity()
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    try:
+        replay = optuna.create_study(direction="maximize", sampler=sampler)
+        for trial in sorted(finished, key=lambda item: item.number):
+            asked = replay.ask()
+            _hparams(asked)
+            for step, value in sorted(trial.intermediate_values.items()):
+                asked.report(value, step)
+            if trial.state == TrialState.COMPLETE:
+                if trial.value is None:
+                    raise ValueError("completed trial is missing a value")
+                replay.tell(asked, trial.value)
+            elif trial.state == TrialState.PRUNED:
+                replay.tell(asked, state=TrialState.PRUNED)
+            else:
+                replay.tell(asked, state=TrialState.FAIL)
+    finally:
+        optuna.logging.set_verbosity(verbosity)
+    # The replay study bound this cache. The stored study needs a fresh one.
+    sampler._search_space = IntersectionSearchSpace(include_pruned=True)
+    return sampler
 
 
 def run(
@@ -123,15 +177,37 @@ def run(
         chosen = _hparams(trial)
         chosen["in_features"] = in_features
         chosen["n_classes"] = n_classes
-        score = _cross_val_inv_weight_f1(
-            folds,
-            chosen,
-            epochs=epochs,
-            patience=patience,
-            trial_number=trial.number,
-            n_splits=n_splits,
-            trial=trial,
-        )
+        scores: list[float] = []
+        for fold_number, (fit_x, fit_y, val_x, val_y) in enumerate(folds):
+            model = ResNet18.from_hparams(chosen)
+            seed = RANDOM_SEED + trial.number * n_splits + fold_number
+            train_loader, val_loader = model.data_loaders(
+                fit_x,
+                fit_y,
+                val_x,
+                val_y,
+                batch_size=int(chosen["batch_size"]),
+                seed=seed,
+            )
+            model.fit_from_dataset(
+                train_loader,
+                val_loader,
+                chosen,
+                epochs=epochs,
+                seed=seed,
+                patience=patience,
+                monitor="loss",
+            )
+            proba = model.predict_proba(val_x, int(chosen["batch_size"]))
+            scored = classification_scores(val_y, proba.argmax(axis=1))
+            fold_score = scored["inv_weight_f1"]
+            if fold_score is None:
+                raise ValueError("inv_weight_f1 is missing")
+            scores.append(fold_score)
+            trial.report(float(np.mean(scores)), fold_number)
+            if trial.should_prune():
+                raise TrialPruned()
+        score = float(np.mean(scores))
         trial.set_user_attr("val_inv_weight_f1", score)
         return score
 
@@ -143,27 +219,23 @@ def run(
         storage=_sqlite_url(storage_path),
         load_if_exists=True,
     )
+    study.sampler = _sampler(study.trials)
     remaining = n_trials - sum(trial.state == TrialState.COMPLETE for trial in study.trials)
     if remaining > 0:
         study.optimize(objective, n_trials=remaining, n_jobs=1)
     if study.best_value is None:
         raise RuntimeError("optuna finished without a completed trial")
-    params = dict(study.best_params)
-    params["in_features"] = in_features
-    params["n_classes"] = n_classes
-    params = _plain(params)
-    best = study.best_trial
-    if "val_inv_weight_f1" in best.user_attrs:
-        val_inv_weight_f1 = float(best.user_attrs["val_inv_weight_f1"])
-    else:
-        val_inv_weight_f1 = _cross_val_inv_weight_f1(
-            folds,
-            params,
-            epochs=epochs,
-            patience=patience,
-            trial_number=best.number,
-            n_splits=n_splits,
-        )
+    params = {
+        key: int(value)
+        if key in {"n_hidden", "hidden_dim", "batch_size", "in_features", "n_classes"}
+        else float(value)
+        for key, value in {
+            **study.best_params,
+            "in_features": in_features,
+            "n_classes": n_classes,
+        }.items()
+    }
+    val_inv_weight_f1 = float(study.best_trial.user_attrs["val_inv_weight_f1"])
     _save_tuning_plots(study, history_path, importances_path, parallel_path, slice_path)
     payload: dict[str, object] = {
         "params": params,
@@ -203,50 +275,6 @@ def run(
     return payload
 
 
-def _cross_val_inv_weight_f1(
-    folds: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]],
-    chosen: dict[str, float | int],
-    *,
-    epochs: int,
-    patience: int,
-    trial_number: int,
-    n_splits: int,
-    trial: optuna.Trial | None = None,
-) -> float:
-    scores: list[float] = []
-    for fold_number, (fit_x, fit_y, val_x, val_y) in enumerate(folds):
-        model = CNN.from_hparams(chosen)
-        seed = RANDOM_SEED + trial_number * n_splits + fold_number
-        train_loader, val_loader = model.data_loaders(
-            fit_x,
-            fit_y,
-            val_x,
-            val_y,
-            batch_size=int(chosen["batch_size"]),
-            seed=seed,
-        )
-        model.fit_from_dataset(
-            train_loader,
-            val_loader,
-            chosen,
-            epochs=epochs,
-            seed=seed,
-            patience=patience,
-            monitor="loss",
-        )
-        proba = model.predict_proba(val_x, int(chosen["batch_size"]))
-        scored = classification_scores(val_y, proba.argmax(axis=1))
-        fold_score = scored["inv_weight_f1"]
-        if fold_score is None:
-            raise ValueError("inv_weight_f1 is missing")
-        scores.append(fold_score)
-        if trial is not None:
-            trial.report(float(np.mean(scores)), fold_number)
-            if trial.should_prune():
-                raise TrialPruned()
-    return float(np.mean(scores))
-
-
 def _folds(
     contract: ModelingContract,
     pixels: np.ndarray,
@@ -268,27 +296,6 @@ def _folds(
             )
         )
     return folds
-
-
-def _hparams(trial: optuna.Trial) -> dict[str, float | int]:
-    return {
-        "n_hidden": trial.suggest_int("n_hidden", 1, 3),
-        "hidden_dim": trial.suggest_categorical("hidden_dim", [128, 256, 512]),
-        "dropout": trial.suggest_float("dropout", 0.0, 0.5),
-        "lr": trial.suggest_float("lr", 1e-4, 3e-3, log=True),
-        "weight_decay": trial.suggest_float("weight_decay", 1e-6, 1e-3, log=True),
-        "batch_size": trial.suggest_categorical("batch_size", [64, 128, 256]),
-    }
-
-
-def _plain(params: dict) -> dict[str, float | int]:
-    plain: dict[str, float | int] = {}
-    for key, value in params.items():
-        if key in {"n_hidden", "hidden_dim", "batch_size", "in_features", "n_classes"}:
-            plain[key] = int(value)
-        else:
-            plain[key] = float(value)
-    return plain
 
 
 def main(argv: list[str] | None = None) -> int:

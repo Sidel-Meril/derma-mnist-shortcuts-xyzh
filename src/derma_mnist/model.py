@@ -4,9 +4,12 @@ The network keeps a 3x28x28 image. Each hidden block is a 3x3 convolution,
 ReLU, dropout, and a 2x2 pool. A final linear layer emits 7 logits. Channel
 width halves at each extra layer, so two layers at width 512 are 3-512-256,
 then a 7x7 map and 7 logits. Optuna chooses depth, width, dropout, learning
-rate, weight decay, and batch size. The loss is cross-entropy and the optimizer
+rate, weight decay, and batch size. The loss is focal loss and the optimizer
 is Adam. The train loader flips, randomly crops the inner frame, and shifts
 brightness. The eval loader keeps the stored pixels.
+
+``ResNet18`` is that same training loop on an ImageNet ResNet-18. Its final
+linear layer is a new DermaMNIST head, and the backbone stays trainable.
 
 ``CNN.load`` uses a local checkpoint when one is already on disk. Otherwise the
 latest fit is read from the DVC remote in ``.dvc/config`` with ``dvc.api.open``
@@ -27,6 +30,7 @@ from dotenv import load_dotenv
 from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset, TensorDataset
+from torchvision.models import ResNet18_Weights, resnet18
 
 from derma_mnist.config import BRIGHTNESS_STD, IMAGE_BORDER, PIXEL_MEAN, PIXEL_STD, ROOT
 
@@ -54,7 +58,7 @@ def seed_all(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-_MONITORS = ("loss", "accuracy_micro")
+_MONITORS = ("loss",)
 
 
 def _snapshot(module: nn.Module) -> dict[str, torch.Tensor]:
@@ -377,6 +381,24 @@ def _image_side(in_features: int, channels: int = 3) -> int:
     return side
 
 
+class FocalLoss(nn.Module):
+    """Focal loss on logits. ``alpha`` is an optional per-class weight."""
+
+    def __init__(self, alpha: torch.Tensor | None = None, gamma: float = 2.0) -> None:
+        super().__init__()
+        self.alpha = alpha
+        self.gamma = gamma
+
+    def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        ce = F.cross_entropy(logits, targets, reduction="none")
+        pt = torch.exp(-ce)
+        loss = (1 - pt) ** self.gamma * ce
+        if self.alpha is not None:
+            alpha = self.alpha.to(logits.device)
+            loss = alpha[targets] * loss
+        return loss.mean()
+
+
 class CNN(nn.Module):
     """Vanilla CNN: ``n_hidden`` Conv-ReLU-Dropout-Pool blocks, then logits.
 
@@ -465,6 +487,11 @@ class CNN(nn.Module):
         )
         return train_loader, eval_loader
 
+    def _reset_parameters(self) -> None:
+        """Fresh weights before a fit. Each trial and the final train start over."""
+        for layer in (*self.hidden, self.logits):
+            layer.reset_parameters()
+
     def fit(
         self,
         train_x: np.ndarray,
@@ -479,7 +506,7 @@ class CNN(nn.Module):
         patience: int | None = None,
         monitor: str = "loss",
     ) -> dict[str, list[float]]:
-        """Adam on cross-entropy. Patience restores the best monitored epoch."""
+        """Adam on focal loss. Patience restores the lowest eval loss."""
         if len(train_x) == 0 or len(eval_x) == 0:
             raise ValueError("train and eval splits must both be non-empty")
         train_loader, eval_loader = self.data_loaders(
@@ -513,28 +540,27 @@ class CNN(nn.Module):
         patience: int | None = None,
         monitor: str = "loss",
     ) -> dict[str, list[float]]:
-        """Adam on cross-entropy for a fixed epoch budget.
+        """Adam on focal loss for a fixed epoch budget.
 
-        ``patience`` stops the loop once ``monitor`` has failed to improve for
-        that many epochs, then restores the best epoch. ``loss`` is the eval
-        cross-entropy and is minimized. ``accuracy_micro`` is the eval micro
-        accuracy and is maximized. Accuracy and F1 stay on the history and do
-        not choose the stopping epoch. With ``record_scores``, macro and micro
-        accuracy and F1 are scored in eval mode on both loaders. That score uses
-        the stored train pixels; augmentation stays on only while weights update.
+        ``patience`` stops the loop once the eval focal loss has not improved
+        for that many epochs, then restores that epoch. The compared value is
+        the same focal loss the training step minimizes, scored on the eval
+        loader. Accuracy and F1 stay on the history and do not choose the
+        stopping epoch. With ``record_scores``, macro and micro accuracy and F1
+        are scored in eval mode on both loaders. That score uses the stored
+        train pixels; augmentation stays on only while weights update.
         """
         if epochs < 1:
             raise ValueError("epochs must be at least 1")
         if patience is not None and patience < 1:
             raise ValueError("patience must be at least 1")
         if monitor not in _MONITORS:
-            raise ValueError("monitor must be loss or accuracy_micro")
+            raise ValueError("monitor must be loss")
         if len(train_loader) == 0 or len(eval_loader) == 0:
             raise ValueError("train and eval splits must both be non-empty")
         seed_all(seed)
         self.cpu()
-        for layer in (*self.hidden, self.logits):
-            layer.reset_parameters()
+        self._reset_parameters()
         device = training_device()
         self.to(device)
         optimizer = torch.optim.Adam(
@@ -542,13 +568,13 @@ class CNN(nn.Module):
             lr=float(hparams["lr"]),
             weight_decay=float(hparams["weight_decay"]),
         )
-        criterion = nn.CrossEntropyLoss()
+        criterion = FocalLoss()
         history: dict[str, list[float]] = {"train": [], "eval": []}
         if record_scores:
             for split in ("train", "eval"):
                 for name in _RECORDED_SCORES:
                     history[f"{name}_{split}"] = []
-        best_value = math.inf if monitor == "loss" else -math.inf
+        best_value = math.inf
         best_state: dict[str, torch.Tensor] | None = None
         stale = 0
         for _epoch in range(epochs):
@@ -567,33 +593,22 @@ class CNN(nn.Module):
                 seen += len(batch_y)
             history["train"].append(total / seen)
             _set_train_augment(train_loader, False)
-            eval_scores: dict[str, float | None] | None = None
-            if record_scores or monitor == "accuracy_micro":
-                if record_scores:
-                    train_scores = _classify(self, train_loader, criterion, device)
+            if record_scores:
+                train_scores = _classify(self, train_loader, criterion, device)
                 eval_scores = _classify(self, eval_loader, criterion, device)
                 eval_loss = eval_scores["loss"]
                 if eval_loss is None:
                     raise ValueError("eval loss is missing")
                 history["eval"].append(eval_loss)
-                if record_scores:
-                    for name in _RECORDED_SCORES:
-                        history[f"{name}_train"].append(train_scores[name])
-                        history[f"{name}_eval"].append(eval_scores[name])
+                for name in _RECORDED_SCORES:
+                    history[f"{name}_train"].append(train_scores[name])
+                    history[f"{name}_eval"].append(eval_scores[name])
             else:
                 history["eval"].append(_mean_loss(self, eval_loader, criterion, device))
             if patience is None:
                 continue
-            if monitor == "loss":
-                current = history["eval"][-1]
-            else:
-                if eval_scores is None:
-                    raise ValueError("accuracy_micro is missing")
-                score = eval_scores["accuracy_micro"]
-                if score is None:
-                    raise ValueError("accuracy_micro is missing")
-                current = score
-            improved = current < best_value if monitor == "loss" else current > best_value
+            current = history["eval"][-1]
+            improved = current < best_value
             if improved:
                 best_value = current
                 best_state = _snapshot(self)
@@ -662,6 +677,67 @@ class CNN(nn.Module):
         model.load_state_dict(blob["state_dict"])
         model.eval()
         return {"model": model, "columns": list(blob["columns"]), "hparams": dict(hparams)}
+
+
+class ResNet18(CNN):
+    """ImageNet ResNet-18 with a new head for the DermaMNIST classes.
+
+    The constructor takes the same arguments as ``CNN``, so ``from_hparams``
+    and ``load`` keep the checkpoint keys. Depth, width, and dropout stay on
+    that record. The body is ResNet-18. The inherited ``data_loaders`` yield
+    the stored 3x28x28 pixels. The ImageNet classifier is replaced with
+    ``n_classes`` logits. A fit reinitializes that head, then Adam updates the
+    backbone and the head together.
+    """
+
+    def __init__(
+        self,
+        n_hidden: int,
+        hidden_dim: int,
+        dropout: float,
+        *,
+        in_features: int = 2352,
+        n_classes: int = 7,
+    ) -> None:
+        super(CNN, self).__init__()
+        if n_hidden < 1:
+            raise ValueError("n_hidden must be at least 1")
+        _image_side(in_features)
+        backbone = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1)
+        backbone.fc = nn.Linear(backbone.fc.in_features, n_classes)
+        for param in backbone.parameters():
+            param.requires_grad = True
+        self.backbone = backbone
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.backbone(x)
+
+    @property
+    def logits(self) -> nn.Linear:
+        head = self.backbone.fc
+        if not isinstance(head, nn.Linear):
+            raise TypeError("ResNet18 head must be a linear layer")
+        return head
+
+    def _reset_parameters(self) -> None:
+        """Reinitialize the new head and leave the ImageNet backbone in place."""
+        head = self.backbone.fc
+        if isinstance(head, nn.Linear):
+            head.reset_parameters()
+
+
+def load_checkpoint(path: Path | str | None = None) -> dict[str, object]:
+    """Load a fitted checkpoint as ``ResNet18`` or ``CNN``.
+
+    Keys under ``backbone.`` select ``ResNet18``. Any other state dict selects
+    the vanilla CNN. The returned keys are ``model``, ``columns``, and ``hparams``.
+    """
+    resolved = ensure_model_file(path)
+    blob = torch.load(resolved, map_location="cpu", weights_only=False)
+    state = blob.get("state_dict") if isinstance(blob, dict) else None
+    if isinstance(state, dict) and any(str(key).startswith("backbone.") for key in state):
+        return ResNet18.load(resolved)
+    return CNN.load(resolved)
 
 
 def _env(name: str) -> str:
