@@ -14,14 +14,16 @@ import pandera.errors
 import pytest
 import torch
 from optuna.exceptions import TrialPruned
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 from torchvision.models import resnet18
 
 import derma_mnist.model as model_lib
 from derma_mnist.config import (
     DATA_CONTRACT_PATH,
     EARLY_STOPPING_PATIENCE,
+    LEARNING_RATE,
     MODELING_CONTRACT_PATH,
+    WEIGHT_DECAY,
     project_root,
 )
 from derma_mnist.data_contract import DataContract
@@ -153,7 +155,7 @@ def test_cnn_builds_loaders(tmp_path: Path):
     assert np.array_equal(test_y.numpy(), labels[test_rows[:taken]])
 
 
-def test_train_loader_augments_pixels_and_eval_loader_does_not():
+def test_train_and_eval_loaders_keep_stored_pixels():
     features = np.zeros((4, 3, 28, 28), dtype=np.float32)
     features[0, :, 0, 0] = 1.0
     labels = np.arange(4, dtype=np.int64)
@@ -167,18 +169,31 @@ def test_train_loader_augments_pixels_and_eval_loader_does_not():
     )
     eval_x, eval_y = next(iter(eval_loader))
     train_x, train_y = next(iter(train_loader))
-    ordered = features[train_y.numpy()]
     assert tuple(eval_x.shape) == (4, 3, 28, 28)
     assert tuple(train_x.shape) == (4, 3, 28, 28)
     assert np.allclose(eval_x.numpy(), features)
     assert np.array_equal(eval_y.numpy(), labels)
-    assert torch.isfinite(train_x).all()
-    assert float(train_x.min()) >= -1.0
-    assert float(train_x.max()) <= 1.0
-    assert not np.allclose(train_x.numpy(), ordered)
-    train_loader.dataset.augment = False
-    clean_x, clean_y = next(iter(train_loader))
-    assert np.allclose(clean_x.numpy(), features[clean_y.numpy()])
+    assert np.allclose(train_x.numpy(), features[train_y.numpy()])
+
+
+def test_train_loader_weights_are_inverse_sqrt_class_counts():
+    features = np.zeros((6, 3, 28, 28), dtype=np.float32)
+    labels = np.array([0, 0, 0, 0, 1, 1], dtype=np.int64)
+    train_loader, eval_loader = CNN.data_loaders(
+        features,
+        labels,
+        features[:2],
+        labels[:2],
+        batch_size=2,
+        seed=7,
+    )
+    sampler = train_loader.sampler
+    assert isinstance(sampler, WeightedRandomSampler)
+    assert sampler.num_samples == len(labels)
+    assert sampler.replacement
+    expected = np.array([0.5, 0.5, 0.5, 0.5, 1.0 / np.sqrt(2.0), 1.0 / np.sqrt(2.0)])
+    assert np.allclose(sampler.weights.numpy(), expected)
+    assert not isinstance(eval_loader.sampler, WeightedRandomSampler)
 
 
 def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.MonkeyPatch):
@@ -190,7 +205,9 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     assert model.backbone.fc.in_features == fresh.fc.in_features
     assert not torch.equal(model.backbone.conv1.weight, fresh.conv1.weight)
     assert all(param.requires_grad for param in model.parameters())
-    features = np.zeros((8, 3, 28, 28), dtype=np.float32)
+    features = np.linspace(-1.0, 1.0, num=8 * 3 * 28 * 28, dtype=np.float32).reshape(
+        8, 3, 28, 28
+    )
     labels = np.array([0, 1, 2, 3, 4, 5, 6, 0], dtype=np.int64)
     train_loader, eval_loader = model.data_loaders(
         features,
@@ -206,14 +223,14 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     stem = model.backbone.conv1.weight.detach().clone()
     head = model.backbone.fc.weight.detach().clone()
     opened: dict[str, torch.Tensor] = {}
-    real_adam = model_lib.torch.optim.Adam
+    real_adamw = model_lib.torch.optim.AdamW
 
-    def recording_adam(params, lr: float, weight_decay: float):
+    def recording_adamw(params, lr: float, weight_decay: float):
         opened["conv1"] = model.backbone.conv1.weight.detach().cpu().clone()
         opened["fc"] = model.backbone.fc.weight.detach().cpu().clone()
-        return real_adam(params, lr=lr, weight_decay=weight_decay)
+        return real_adamw(params, lr=lr, weight_decay=weight_decay)
 
-    monkeypatch.setattr(model_lib.torch.optim, "Adam", recording_adam)
+    monkeypatch.setattr(model_lib.torch.optim, "AdamW", recording_adamw)
     history = model.fit_from_dataset(train_loader, eval_loader, hparams, epochs=1, seed=0)
     assert len(history["train"]) == 1
     assert torch.equal(opened["conv1"], stem)
@@ -319,6 +336,8 @@ def test_holdout_roundtrip(tmp_path: Path):
     }
     assert tuned["params"]["in_features"] == 2352
     assert tuned["params"]["n_classes"] == 7
+    assert tuned["params"]["lr"] == LEARNING_RATE
+    assert tuned["params"]["weight_decay"] == WEIGHT_DECAY
     assert 0.0 <= float(tuned["val_inv_weight_f1"]) <= 1.0
     stored = optuna.load_study(
         study_name="derma_cnn",

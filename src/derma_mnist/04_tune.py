@@ -3,13 +3,14 @@
 The study maximizes mean inverse-support-weighted F1 from stratified
 cross-validation on the train and test splits together. The val split is not
 read. Every trial has the same epoch budget. A fold stops early when its eval
-focal loss has not improved for ``patience`` epochs, and the trial score
+cross-entropy has not improved for ``patience`` epochs, and the trial score
 uses the restored best epoch. Optuna prunes a trial on the running mean of
 fold inverse-support-weighted F1. Each trial fits a pretrained ResNet-18 and
 its new classification head on the shared loaders. Trial settings are depth,
-width, dropout, learning rate, weight decay, and batch size. Trials are stored in a local
-SQLite database and resumed when that file already holds the study. The sampler
-is rebuilt from the config seed by replaying those trials, and that seed is not
+width, dropout, and batch size. Learning rate and weight decay stay at the
+configured values. Trials are stored in a local SQLite database and resumed
+when that file already holds the study. The Optuna sampler is rebuilt from the
+config seed by replaying those trials, and that seed is not
 written to the database. When the stored study already has the requested number
 of completed trials, no new trials run. Tuning plots are written once the study
 is finished.
@@ -49,7 +50,13 @@ from optuna.visualization import (
 )
 from sklearn.model_selection import StratifiedKFold
 
-from derma_mnist.config import EARLY_STOPPING_PATIENCE, MODELING_CONTRACT_PATH, RANDOM_SEED
+from derma_mnist.config import (
+    EARLY_STOPPING_PATIENCE,
+    LEARNING_RATE,
+    MODELING_CONTRACT_PATH,
+    RANDOM_SEED,
+    WEIGHT_DECAY,
+)
 from derma_mnist.model import ResNet18, classification_scores, training_device
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, log_metrics, run_config, start
@@ -85,8 +92,8 @@ def _hparams(trial: optuna.Trial) -> dict[str, float | int]:
         "n_hidden": trial.suggest_int("n_hidden", 1, 3),
         "hidden_dim": trial.suggest_categorical("hidden_dim", [128, 256, 512]),
         "dropout": trial.suggest_float("dropout", 0.0, 0.3),
-        "lr": trial.suggest_float("lr", 1e-3, 3e-3, log=True),
-        "weight_decay": trial.suggest_float("weight_decay", 1e-6, 3e-4, log=True),
+        "lr": LEARNING_RATE,
+        "weight_decay": WEIGHT_DECAY,
         "batch_size": trial.suggest_categorical("batch_size", [64, 128, 256]),
     }
 
@@ -219,6 +226,7 @@ def run(
         storage=_sqlite_url(storage_path),
         load_if_exists=True,
     )
+    _require_recipe(study)
     study.sampler = _sampler(study.trials)
     remaining = n_trials - sum(trial.state == TrialState.COMPLETE for trial in study.trials)
     if remaining > 0:
@@ -231,6 +239,8 @@ def run(
         else float(value)
         for key, value in {
             **study.best_params,
+            "lr": LEARNING_RATE,
+            "weight_decay": WEIGHT_DECAY,
             "in_features": in_features,
             "n_classes": n_classes,
         }.items()
@@ -273,6 +283,26 @@ def run(
             },
         )
     return payload
+
+
+def _require_recipe(study: optuna.Study) -> None:
+    """Reject a stored study whose trials searched learning rate or weight decay."""
+    for trial in study.trials:
+        params = trial.params
+        if "lr" not in params and "weight_decay" not in params:
+            continue
+        lr = params.get("lr")
+        decay = params.get("weight_decay")
+        if (
+            lr is None
+            or decay is None
+            or not math.isclose(float(lr), LEARNING_RATE)
+            or not math.isclose(float(decay), WEIGHT_DECAY)
+        ):
+            raise ValueError(
+                "stored trials use a different learning rate or weight decay; "
+                "start this recipe with a new storage file"
+            )
 
 
 def _folds(

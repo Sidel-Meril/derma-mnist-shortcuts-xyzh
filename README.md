@@ -2,7 +2,7 @@
 
 A deep-learning copy of [dl-model-template-smbo](../dl-model-template-smbo). The task is [DermaMNIST](https://github.com/MedMNIST/MedMNIST): 10,015 dermatoscopic images from HAM10000, resized to 3×28×28 and labeled with seven diagnoses. The release is CC BY-NC 4.0. `scripts/pull_dermamnist.py` downloads the official npz from [Zenodo record 10519652](https://zenodo.org/records/10519652).
 
-The network keeps each 3×28×28 image. Each hidden block is a 3×3 convolution, ReLU, dropout, and a 2×2 pool, then a linear layer with 7 logits. Channel width follows [CIFAR-10: CNN, CNN, ResNet9 Classifier](https://www.kaggle.com/code/nghihuynh/cifar-10-mlp-cnn-resnet9-classifier) (Apache 2.0). Optuna picks depth, width, dropout, learning rate, weight decay, and batch size.
+The network keeps each 3×28×28 image. Each hidden block is a 3×3 convolution, ReLU, dropout, and a 2×2 pool, then a linear layer with 7 logits. Channel width follows [CIFAR-10: CNN, CNN, ResNet9 Classifier](https://www.kaggle.com/code/nghihuynh/cifar-10-mlp-cnn-resnet9-classifier) (Apache 2.0). Optuna picks depth, width, dropout, and batch size. Learning rate stays at 0.0001 and weight decay at 0.05.
 
 Pixels are scaled with mean 0.5 and standard deviation 0.5. Two hidden layers at width 512 are 3 → 512 → 256, then a 7×7 map and 7 logits. The search also tries one or three hidden layers and widths 128, 256, and 512.
 
@@ -13,7 +13,7 @@ Pixels are scaled with mean 0.5 and standard deviation 0.5. Two hidden layers at
 02 engineer     label names, per-image mean, NCHW pixels in [-1, 1]
 03 split        train, val, and test stay separate
 04 tune         Optuna on stratified cross-validation of train and test
-05 train        Adam and cross-entropy on the train split only; curves at reports/plots/loss.png, accuracy.png, and f1.png
+05 train        AdamW and label-smoothed cross-entropy on the train split only; curves at reports/plots/loss.png, accuracy.png, and f1.png
 06 eval         train, test, and val macro and micro accuracy and ROC AUC, and confusion matrices
 06 grad-cam     test-split original, Grad-CAM, and overlay for a few correct and incorrect predictions
 ```

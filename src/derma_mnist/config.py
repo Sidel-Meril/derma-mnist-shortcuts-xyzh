@@ -25,10 +25,9 @@ RAW_COLUMNS = ["image_id", "label", "derma_split"]
 IMAGE_HWC = (28, 28, 3)
 PIXEL_MEAN = 0.5
 PIXEL_STD = 0.5
-# Outer frame in notebooks/data_analysis.ipynb. A 28×28 image has a 24×24 center.
-IMAGE_BORDER = 2
-# Sample standard deviation of image brightness on the 0–255 scale (section 08).
-BRIGHTNESS_STD = 19.959
 
 RANDOM_SEED = 7
 EARLY_STOPPING_PATIENCE = 5
+LEARNING_RATE = 1e-4
+WEIGHT_DECAY = 0.05
+LABEL_SMOOTHING = 0.1

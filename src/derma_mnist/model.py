@@ -3,10 +3,11 @@
 The network keeps a 3x28x28 image. Each hidden block is a 3x3 convolution,
 ReLU, dropout, and a 2x2 pool. A final linear layer emits 7 logits. Channel
 width halves at each extra layer, so two layers at width 512 are 3-512-256,
-then a 7x7 map and 7 logits. Optuna chooses depth, width, dropout, learning
-rate, weight decay, and batch size. The loss is focal loss and the optimizer
-is Adam. The train loader flips, randomly crops the inner frame, and shifts
-brightness. The eval loader keeps the stored pixels.
+then a 7x7 map and 7 logits. Optuna chooses depth, width, dropout, and batch
+size. Learning rate and weight decay stay at the configured values. The loss
+is cross-entropy with label smoothing, and the optimizer is AdamW. The train
+loader draws each row with weight 1/sqrt(n_c). The eval loader keeps the
+stored pixels.
 
 ``ResNet18`` is that same training loop on an ImageNet ResNet-18. Its final
 linear layer is a new DermaMNIST head, and the backbone stays trainable.
@@ -29,10 +30,10 @@ import torch
 from dotenv import load_dotenv
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.data import DataLoader, Dataset, TensorDataset
+from torch.utils.data import DataLoader, TensorDataset, WeightedRandomSampler
 from torchvision.models import ResNet18_Weights, resnet18
 
-from derma_mnist.config import BRIGHTNESS_STD, IMAGE_BORDER, PIXEL_MEAN, PIXEL_STD, ROOT
+from derma_mnist.config import LABEL_SMOOTHING, ROOT
 
 _MODEL_REPO = "https://github.com/Sidel-Meril/derma-mnist-shortcuts-xyzh.git"
 _MODEL_REMOTE = "demo"
@@ -305,71 +306,6 @@ def _tensor_dataset(features: np.ndarray, labels: np.ndarray) -> TensorDataset:
     return TensorDataset(pixels, targets)
 
 
-def _augment_image(image: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
-    """Flip, crop the inner frame, and shift brightness. ``image`` is CHW.
-
-    Each axis flips with probability 1/2. The crop drops ``IMAGE_BORDER``
-    pixels on every side, at a random offset, then resizes back to the stored
-    side. Brightness moves by a uniform draw inside ±``BRIGHTNESS_STD`` on the
-    0–255 scale. Those two sizes are the border and the brightness standard
-    deviation from ``notebooks/data_analysis.ipynb``.
-    """
-    if torch.rand((), generator=generator).item() < 0.5:
-        image = image.flip(-1)
-    if torch.rand((), generator=generator).item() < 0.5:
-        image = image.flip(-2)
-    height, width = int(image.shape[-2]), int(image.shape[-1])
-    margin_h = min(IMAGE_BORDER, (height - 1) // 2)
-    margin_w = min(IMAGE_BORDER, (width - 1) // 2)
-    if margin_h > 0 and margin_w > 0:
-        crop_h = height - 2 * margin_h
-        crop_w = width - 2 * margin_w
-        top = int(torch.randint(0, 2 * margin_h + 1, (), generator=generator).item())
-        left = int(torch.randint(0, 2 * margin_w + 1, (), generator=generator).item())
-        cropped = image[:, top : top + crop_h, left : left + crop_w]
-        image = F.interpolate(
-            cropped.unsqueeze(0),
-            size=(height, width),
-            mode="bilinear",
-            align_corners=False,
-        ).squeeze(0)
-    low = (0.0 - PIXEL_MEAN) / PIXEL_STD
-    high = (1.0 - PIXEL_MEAN) / PIXEL_STD
-    half = BRIGHTNESS_STD / 255.0 / PIXEL_STD
-    shift = (torch.rand((), generator=generator).item() * 2.0 - 1.0) * half
-    return (image + shift).clamp(low, high).contiguous()
-
-
-class _TrainPixels(Dataset):
-    """Train rows. ``augment`` is on while weights update and off while scoring."""
-
-    def __init__(
-        self,
-        features: np.ndarray,
-        labels: np.ndarray,
-        generator: torch.Generator,
-    ) -> None:
-        self.pixels = torch.from_numpy(np.ascontiguousarray(features))
-        self.targets = torch.from_numpy(np.ascontiguousarray(np.asarray(labels, dtype=np.int64)))
-        self.generator = generator
-        self.augment = True
-
-    def __len__(self) -> int:
-        return int(self.targets.shape[0])
-
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
-        image = self.pixels[index]
-        if self.augment:
-            image = _augment_image(image, self.generator)
-        return image, self.targets[index]
-
-
-def _set_train_augment(loader: DataLoader, enabled: bool) -> None:
-    dataset = loader.dataset
-    if isinstance(dataset, _TrainPixels):
-        dataset.augment = enabled
-
-
 def _image_side(in_features: int, channels: int = 3) -> int:
     """Side length of a square ``channels``-channel image with ``in_features`` pixels."""
     if channels < 1 or in_features % channels != 0:
@@ -381,22 +317,14 @@ def _image_side(in_features: int, channels: int = 3) -> int:
     return side
 
 
-class FocalLoss(nn.Module):
-    """Focal loss on logits. ``alpha`` is an optional per-class weight."""
-
-    def __init__(self, alpha: torch.Tensor | None = None, gamma: float = 2.0) -> None:
-        super().__init__()
-        self.alpha = alpha
-        self.gamma = gamma
-
-    def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-        ce = F.cross_entropy(logits, targets, reduction="none")
-        pt = torch.exp(-ce)
-        loss = (1 - pt) ** self.gamma * ce
-        if self.alpha is not None:
-            alpha = self.alpha.to(logits.device)
-            loss = alpha[targets] * loss
-        return loss.mean()
+def _sample_weights(labels: np.ndarray) -> torch.Tensor:
+    """Per-row weight ``1/sqrt(n_c)`` from the class counts in ``labels``."""
+    targets = np.asarray(labels, dtype=np.int64)
+    counts = np.bincount(targets)
+    present = counts > 0
+    class_weight = np.zeros(counts.shape, dtype=np.float64)
+    class_weight[present] = 1.0 / np.sqrt(counts[present].astype(np.float64))
+    return torch.as_tensor(class_weight[targets], dtype=torch.double)
 
 
 class CNN(nn.Module):
@@ -462,21 +390,28 @@ class CNN(nn.Module):
         batch_size: int,
         seed: int,
     ) -> tuple[DataLoader, DataLoader]:
-        """Shuffled train loader and an ordered eval loader.
+        """Weighted train loader and an ordered eval loader.
 
-        Train rows are flipped, randomly cropped to the inner frame, and
-        brightness-shifted. Eval rows are the stored pixels.
+        Each train row is drawn with weight ``1/sqrt(n_c)``, where ``n_c`` is
+        that class's labeled-row count in ``train_y``. Train and eval rows are
+        the stored pixels.
         """
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")
         generator = torch.Generator()
         generator.manual_seed(seed)
         loader_kwargs = {"pin_memory": True} if training_device().type == "cuda" else {}
-        train_loader = DataLoader(
-            _TrainPixels(train_x, train_y, generator),
-            batch_size=batch_size,
-            shuffle=True,
+        train_dataset = _tensor_dataset(train_x, train_y)
+        sampler = WeightedRandomSampler(
+            _sample_weights(train_y),
+            num_samples=len(train_dataset),
+            replacement=True,
             generator=generator,
+        )
+        train_loader = DataLoader(
+            train_dataset,
+            batch_size=batch_size,
+            sampler=sampler,
             **loader_kwargs,
         )
         eval_loader = DataLoader(
@@ -506,7 +441,7 @@ class CNN(nn.Module):
         patience: int | None = None,
         monitor: str = "loss",
     ) -> dict[str, list[float]]:
-        """Adam on focal loss. Patience restores the lowest eval loss."""
+        """AdamW on label-smoothed cross-entropy. Patience restores the lowest eval loss."""
         if len(train_x) == 0 or len(eval_x) == 0:
             raise ValueError("train and eval splits must both be non-empty")
         train_loader, eval_loader = self.data_loaders(
@@ -540,15 +475,14 @@ class CNN(nn.Module):
         patience: int | None = None,
         monitor: str = "loss",
     ) -> dict[str, list[float]]:
-        """Adam on focal loss for a fixed epoch budget.
+        """AdamW on label-smoothed cross-entropy for a fixed epoch budget.
 
-        ``patience`` stops the loop once the eval focal loss has not improved
+        ``patience`` stops the loop once the eval cross-entropy has not improved
         for that many epochs, then restores that epoch. The compared value is
-        the same focal loss the training step minimizes, scored on the eval
+        the same cross-entropy the training step minimizes, scored on the eval
         loader. Accuracy and F1 stay on the history and do not choose the
         stopping epoch. With ``record_scores``, macro and micro accuracy and F1
-        are scored in eval mode on both loaders. That score uses the stored
-        train pixels; augmentation stays on only while weights update.
+        are scored in eval mode on both loaders.
         """
         if epochs < 1:
             raise ValueError("epochs must be at least 1")
@@ -563,12 +497,12 @@ class CNN(nn.Module):
         self._reset_parameters()
         device = training_device()
         self.to(device)
-        optimizer = torch.optim.Adam(
+        optimizer = torch.optim.AdamW(
             self.parameters(),
             lr=float(hparams["lr"]),
             weight_decay=float(hparams["weight_decay"]),
         )
-        criterion = FocalLoss()
+        criterion = nn.CrossEntropyLoss(label_smoothing=LABEL_SMOOTHING)
         history: dict[str, list[float]] = {"train": [], "eval": []}
         if record_scores:
             for split in ("train", "eval"):
@@ -579,7 +513,6 @@ class CNN(nn.Module):
         stale = 0
         for _epoch in range(epochs):
             self.train()
-            _set_train_augment(train_loader, True)
             total = 0.0
             seen = 0
             for batch_x, batch_y in train_loader:
@@ -592,7 +525,6 @@ class CNN(nn.Module):
                 total += float(loss.detach().cpu()) * len(batch_y)
                 seen += len(batch_y)
             history["train"].append(total / seen)
-            _set_train_augment(train_loader, False)
             if record_scores:
                 train_scores = _classify(self, train_loader, criterion, device)
                 eval_scores = _classify(self, eval_loader, criterion, device)
@@ -686,7 +618,7 @@ class ResNet18(CNN):
     and ``load`` keep the checkpoint keys. Depth, width, and dropout stay on
     that record. The body is ResNet-18. The inherited ``data_loaders`` yield
     the stored 3x28x28 pixels. The ImageNet classifier is replaced with
-    ``n_classes`` logits. A fit reinitializes that head, then Adam updates the
+    ``n_classes`` logits. A fit reinitializes that head, then AdamW updates the
     backbone and the head together.
     """
 
