@@ -1,9 +1,9 @@
 """DermaMNIST CNN, training, and the DVC checkpoint.
 
-The network keeps a 3x28x28 image. Each hidden block is a 3x3 convolution,
+The network keeps a 3x128x128 image. Each hidden block is a 3x3 convolution,
 ReLU, dropout, and a 2x2 pool. A final linear layer emits 7 logits. Channel
 width halves at each extra layer, so two layers at width 512 are 3-512-256,
-then a 7x7 map and 7 logits. Optuna chooses depth, width, dropout, learning
+then a 32x32 map and 7 logits. Optuna chooses depth, width, dropout, learning
 rate, weight decay, and batch size. The loss is cross-entropy and the optimizer
 is Adam. The train loader flips, randomly crops the inner frame, and shifts
 brightness. The eval loader keeps the stored pixels.
@@ -391,7 +391,7 @@ class CNN(nn.Module):
         hidden_dim: int,
         dropout: float,
         *,
-        in_features: int = 2352,
+        in_features: int = 49152,
         n_classes: int = 7,
     ) -> None:
         super().__init__()

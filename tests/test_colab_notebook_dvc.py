@@ -27,6 +27,7 @@ _SECRETS = (
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
     "AWS_REGION",
+    "WANDB_API_KEY",
 )
 
 
@@ -124,6 +125,6 @@ def test_notebook_writes_pipeline_files_and_repros(tmp_path: Path) -> None:
     assert "uv" not in install
 
     assert "uv run python" in code[-1]
-    assert code[-1].rstrip().endswith("!python -m dvc repro")
+    assert code[-1].rstrip().endswith("!python -m dvc repro --force")
     assert "PYTHONPATH" in code[-1]
     assert not code[-1].startswith("%%writefile ")
