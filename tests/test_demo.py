@@ -750,6 +750,97 @@ def test_grad_cam_panels(tmp_path: Path):
     assert correct.shape[0] > incorrect.shape[0]
 
 
+def test_grad_cam_resnet_heatmap_is_spatial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(model_lib, "resnet18", lambda **_kwargs: resnet18(weights=None))
+    contract = ModelingContract.load(MODELING_CONTRACT_PATH)
+    names = next(column.categories for column in contract.columns if column.name == "label_name")
+    assert names is not None
+    side = 28
+    yy, xx = np.ogrid[:side, :side]
+    pixels = np.zeros((6, 3, side, side), dtype=np.float32)
+    for row in range(len(pixels)):
+        center_y = 6 + 3 * (row % 3)
+        center_x = 8 + 4 * (row % 2)
+        disk = (yy - center_y) ** 2 + (xx - center_x) ** 2 < 36
+        pixels[row, :, disk] = 1.0
+        pixels[row, :, side // 2 :, side // 2 :] = -0.4
+    model = ResNet18(n_hidden=1, hidden_dim=4, dropout=0.0, in_features=2352, n_classes=7)
+    model.eval()
+    with torch.no_grad():
+        predicted = model(torch.from_numpy(pixels)).argmax(dim=1).numpy()
+    labels = predicted.astype(np.int64, copy=True)
+    labels[1:] = (predicted[1:] + 1) % 7
+    frame = pd.DataFrame(
+        {
+            "image_id": np.arange(1, len(labels) + 1),
+            "label": labels,
+            "label_name": [names[int(label)] for label in labels],
+            "derma_split": ["test"] * len(labels),
+            "derma_split_official": ["test"] * len(labels),
+            "lesion_id": np.arange(1, len(labels) + 1),
+            "pixel_mean": pixels.mean(axis=(1, 2, 3)),
+        }
+    )
+    data_path = tmp_path / "images.parquet"
+    pixels_path = tmp_path / "pixels.npy"
+    frame.to_parquet(data_path, index=False)
+    np.save(pixels_path, pixels)
+    split_path = tmp_path / "split.json"
+    split_path.write_text(
+        json.dumps({"train_idx": [0], "test_idx": list(range(len(labels)))}),
+        encoding="utf-8",
+    )
+    model_path = tmp_path / "derma_cnn.pt"
+    model.save(
+        model_path,
+        ["pixels"],
+        {
+            "n_hidden": 1,
+            "hidden_dim": 4,
+            "dropout": 0.0,
+            "in_features": 2352,
+            "n_classes": 7,
+            "lr": 1e-3,
+            "weight_decay": 0.0,
+            "batch_size": 4,
+        },
+    )
+    stage = _stage("06_eval_grad_cam.py")
+    recorded: list[np.ndarray] = []
+    run = stage["run"]
+    stage_globals = run.__globals__
+    grad_cam_cls = stage_globals["GradCAM"]
+
+    class RecordingGradCAM(grad_cam_cls):
+        def __call__(self, input_tensor, targets=None, aug_smooth=False, eigen_smooth=False):
+            heatmaps = super().__call__(
+                input_tensor=input_tensor,
+                targets=targets,
+                aug_smooth=aug_smooth,
+                eigen_smooth=eigen_smooth,
+            )
+            recorded.append(np.asarray(heatmaps[0]))
+            return heatmaps
+
+    stage_globals["GradCAM"] = RecordingGradCAM
+    paths = {name: tmp_path / f"grad_cam_{name}.png" for name in ("correct", "incorrect")}
+    try:
+        written = run(
+            data_path,
+            pixels_path,
+            split_path,
+            model_path,
+            paths["correct"],
+            paths["incorrect"],
+        )
+    finally:
+        stage_globals["GradCAM"] = grad_cam_cls
+    assert set(written) == set(paths)
+    assert recorded
+    assert all(float(heatmap.std()) > 0.02 for heatmap in recorded)
+    assert all(float(heatmap.max()) > 0.5 for heatmap in recorded)
+
+
 def _tiny_hparams() -> dict[str, float | int]:
     return {
         "n_hidden": 1,

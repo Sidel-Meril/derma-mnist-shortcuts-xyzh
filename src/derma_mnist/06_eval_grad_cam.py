@@ -6,7 +6,7 @@ predicted label does not. One row is kept per true/predicted pair, the pair
 that occurs most often first, and within a pair the row with the highest
 predicted-class probability. Each row shows the original image, the Grad-CAM
 heatmap, and the heatmap overlay. The heatmap explains the predicted class
-from the last convolutional layer.
+from the last convolutional stage that still has a spatial grid.
 
 Usage::
 
@@ -129,11 +129,16 @@ def _save_grid(
 
 
 def _conv_layer(model: CNN) -> torch.nn.Module:
-    """Last convolutional stage. ResNet-18 uses ``layer4``; the vanilla CNN uses ``hidden``."""
+    """Last convolutional stage that still has a spatial grid.
+
+    On a 28×28 input, ResNet ``layer4`` is 1×1. Grad-CAM min-max scales that
+    single cell to zeros, so the hook is ``layer3`` (2×2). The vanilla CNN uses
+    its last convolution, which keeps the input resolution.
+    """
     backbone = getattr(model, "backbone", None)
-    layer4 = getattr(backbone, "layer4", None)
-    if layer4 is not None:
-        return layer4
+    layer3 = getattr(backbone, "layer3", None)
+    if layer3 is not None:
+        return layer3
     hidden = getattr(model, "hidden", None)
     if hidden is None or len(hidden) == 0:
         raise TypeError("Grad-CAM needs a convolutional layer")
