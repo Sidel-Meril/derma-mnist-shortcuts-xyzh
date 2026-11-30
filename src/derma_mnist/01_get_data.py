@@ -1,6 +1,6 @@
 """Stage 01: load DermaMNIST.
 
-Rows come from the 28x28 RGB DermaMNIST npz (HAM10000, seven classes) published
+Rows come from the 128x128 RGB DermaMNIST npz (HAM10000, seven classes) published
 with MedMNIST under CC BY-NC 4.0. There is no database.
 
 https://zenodo.org/records/10519652
