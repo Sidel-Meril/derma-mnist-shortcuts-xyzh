@@ -45,7 +45,7 @@ def _stage(filename: str) -> dict:
 
 def _sample(n_per_class: int = 4) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     count = n_per_class * 7
-    images = np.zeros((count, 28, 28, 3), dtype=np.uint8)
+    images = np.zeros((count, 128, 128, 3), dtype=np.uint8)
     labels = np.repeat(np.arange(7, dtype=np.int64), n_per_class)
     images[0] = 255
     if n_per_class >= 4:
@@ -91,7 +91,7 @@ def test_normalized_pixels_match_contract(tmp_path: Path):
     )
     assert label_names[int(batch["label_name"][1])] == "basal cell carcinoma"
     assert int(batch["image_id"][0]) == 1
-    assert pixels.shape == (7, 3, 28, 28)
+    assert pixels.shape == (7, 3, 128, 128)
     assert np.allclose(pixels[0], 1.0)
     assert np.allclose(pixels[1], -1.0)
     assert float(batch["pixel_mean"][0]) == pytest.approx(1.0)
@@ -149,14 +149,14 @@ def test_cnn_builds_loaders(tmp_path: Path):
     assert set(saved) == {"train_idx", "val_idx", "test_idx"}
     assert saved["val_idx"] == []
     assert "train_loader" not in split
-    assert tuple(test_x.shape[1:]) == (3, 28, 28)
+    assert tuple(test_x.shape[1:]) == (3, 128, 128)
     assert len(test_loader.dataset) == len(test_rows)
     assert np.allclose(test_x.numpy(), pixels[test_rows[:taken]])
     assert np.array_equal(test_y.numpy(), labels[test_rows[:taken]])
 
 
 def test_train_and_eval_loaders_keep_stored_pixels():
-    features = np.zeros((4, 3, 28, 28), dtype=np.float32)
+    features = np.zeros((4, 3, 128, 128), dtype=np.float32)
     features[0, :, 0, 0] = 1.0
     labels = np.arange(4, dtype=np.int64)
     train_loader, eval_loader = CNN.data_loaders(
@@ -169,15 +169,15 @@ def test_train_and_eval_loaders_keep_stored_pixels():
     )
     eval_x, eval_y = next(iter(eval_loader))
     train_x, train_y = next(iter(train_loader))
-    assert tuple(eval_x.shape) == (4, 3, 28, 28)
-    assert tuple(train_x.shape) == (4, 3, 28, 28)
+    assert tuple(eval_x.shape) == (4, 3, 128, 128)
+    assert tuple(train_x.shape) == (4, 3, 128, 128)
     assert np.allclose(eval_x.numpy(), features)
     assert np.array_equal(eval_y.numpy(), labels)
     assert np.allclose(train_x.numpy(), features[train_y.numpy()])
 
 
 def test_train_loader_weights_are_inverse_sqrt_class_counts():
-    features = np.zeros((6, 3, 28, 28), dtype=np.float32)
+    features = np.zeros((6, 3, 128, 128), dtype=np.float32)
     labels = np.array([0, 0, 0, 0, 1, 1], dtype=np.int64)
     train_loader, eval_loader = CNN.data_loaders(
         features,
@@ -197,7 +197,7 @@ def test_train_loader_weights_are_inverse_sqrt_class_counts():
 
 
 def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.MonkeyPatch):
-    hparams = {**_tiny_hparams(), "in_features": 2352, "n_classes": 7}
+    hparams = {**_tiny_hparams(), "in_features": 49152, "n_classes": 7}
     model = ResNet18.from_hparams(hparams)
     fresh = resnet18(weights=None)
     assert isinstance(model, CNN)
@@ -205,8 +205,8 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     assert model.backbone.fc.in_features == fresh.fc.in_features
     assert not torch.equal(model.backbone.conv1.weight, fresh.conv1.weight)
     assert all(param.requires_grad for param in model.parameters())
-    features = np.linspace(-1.0, 1.0, num=8 * 3 * 28 * 28, dtype=np.float32).reshape(
-        8, 3, 28, 28
+    features = np.linspace(-1.0, 1.0, num=8 * 3 * 128 * 128, dtype=np.float32).reshape(
+        8, 3, 128, 128
     )
     labels = np.array([0, 1, 2, 3, 4, 5, 6, 0], dtype=np.int64)
     train_loader, eval_loader = model.data_loaders(
@@ -218,7 +218,7 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
         seed=0,
     )
     batch_x, _batch_y = next(iter(eval_loader))
-    assert tuple(batch_x.shape) == (4, 3, 28, 28)
+    assert tuple(batch_x.shape) == (4, 3, 128, 128)
     assert tuple(model(batch_x).shape) == (4, 7)
     stem = model.backbone.conv1.weight.detach().clone()
     head = model.backbone.fc.weight.detach().clone()
@@ -334,7 +334,7 @@ def test_holdout_roundtrip(tmp_path: Path):
         "in_features",
         "n_classes",
     }
-    assert tuned["params"]["in_features"] == 2352
+    assert tuned["params"]["in_features"] == 49152
     assert tuned["params"]["n_classes"] == 7
     assert tuned["params"]["lr"] == LEARNING_RATE
     assert tuned["params"]["weight_decay"] == WEIGHT_DECAY
@@ -476,10 +476,10 @@ def test_zenodo_source_and_local_dvc():
 
 
 def test_benchmark_flip_grids(tmp_path: Path):
-    images = np.zeros((4, 28, 28, 3), dtype=np.uint8)
+    images = np.zeros((4, 128, 128, 3), dtype=np.uint8)
     images[0] = 255
     labels = np.array([1, 2, 3, 4], dtype=np.int64)
-    model = CNN(n_hidden=1, hidden_dim=8, dropout=0.0, in_features=2352, n_classes=7)
+    model = CNN(n_hidden=1, hidden_dim=8, dropout=0.0, in_features=49152, n_classes=7)
     with torch.no_grad():
         model.logits.weight.zero_()
         model.logits.bias.zero_()
@@ -492,7 +492,7 @@ def test_benchmark_flip_grids(tmp_path: Path):
             "n_hidden": 1,
             "hidden_dim": 8,
             "dropout": 0.0,
-            "in_features": 2352,
+            "in_features": 49152,
             "n_classes": 7,
             "lr": 1e-3,
             "weight_decay": 0.0,
@@ -563,7 +563,7 @@ def test_generating_benchmark_writes_corruption_npz(tmp_path: Path):
     from generator import NAMES
     from generator.benchmark import write
 
-    images = np.zeros((5, 28, 28, 3), dtype=np.uint8)
+    images = np.zeros((5, 128, 128, 3), dtype=np.uint8)
     images[0] = 255
     labels = np.arange(1, 6, dtype=np.int64)
     source = tmp_path / "clean.npz"
@@ -580,7 +580,7 @@ def test_generating_benchmark_writes_corruption_npz(tmp_path: Path):
     written = write(source, out, severities=(1,), seed=0)
     assert [path.stem for path in written] == list(NAMES)
     with np.load(out / "brightness_down.npz") as blob:
-        assert blob["test_images"].shape == (5, 28, 28, 3)
+        assert blob["test_images"].shape == (5, 128, 128, 3)
         assert blob["test_images"].dtype == np.uint8
         assert set(blob.files) == {"test_images", "test_labels"}
         assert np.array_equal(blob["test_labels"], labels)
@@ -604,7 +604,7 @@ def test_grad_cam_panels(tmp_path: Path):
     names = next(column.categories for column in contract.columns if column.name == "label_name")
     assert names is not None
     labels = np.array([0, 1, 1, 1, 1, 1], dtype=np.int64)
-    pixels = np.zeros((len(labels), 3, 28, 28), dtype=np.float32)
+    pixels = np.zeros((len(labels), 3, 128, 128), dtype=np.float32)
     pixels[:2] = -1.0
     pixels[2:] = 1.0
     frame = pd.DataFrame(
@@ -625,7 +625,7 @@ def test_grad_cam_panels(tmp_path: Path):
         json.dumps({"train_idx": [0], "test_idx": list(range(len(labels)))}),
         encoding="utf-8",
     )
-    model = CNN(n_hidden=1, hidden_dim=4, dropout=0.0, in_features=2352, n_classes=7)
+    model = CNN(n_hidden=1, hidden_dim=4, dropout=0.0, in_features=49152, n_classes=7)
     with torch.no_grad():
         model.hidden[0].weight.fill_(0.01)
         model.hidden[0].bias.zero_()
@@ -641,7 +641,7 @@ def test_grad_cam_panels(tmp_path: Path):
             "n_hidden": 1,
             "hidden_dim": 4,
             "dropout": 0.0,
-            "in_features": 2352,
+            "in_features": 49152,
             "n_classes": 7,
             "lr": 1e-3,
             "weight_decay": 0.0,
@@ -1030,7 +1030,7 @@ def test_train_monitors_test_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     _stage("02_engineer.py")["run"](raw_path, images_path, data_path, pixels_path)
     _stage("03_split.py")["run"](data_path, tmp_path / "split.json", test_size=0.5)
     params = _tiny_hparams()
-    params["in_features"] = 2352
+    params["in_features"] = 49152
     params["n_classes"] = 7
     params_path = tmp_path / "best_params.json"
     params_path.write_text(json.dumps({"params": params}), encoding="utf-8")

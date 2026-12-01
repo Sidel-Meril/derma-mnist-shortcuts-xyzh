@@ -1,9 +1,9 @@
 """DermaMNIST CNN, training, and the DVC checkpoint.
 
-The network keeps a 3x28x28 image. Each hidden block is a 3x3 convolution,
+The network keeps a 3x128x128 image. Each hidden block is a 3x3 convolution,
 ReLU, dropout, and a 2x2 pool. A final linear layer emits 7 logits. Channel
 width halves at each extra layer, so two layers at width 512 are 3-512-256,
-then a 7x7 map and 7 logits. Optuna chooses depth, width, dropout, and batch
+then a 32x32 map and 7 logits. Optuna chooses depth, width, dropout, and batch
 size. Learning rate and weight decay stay at the configured values. The loss
 is cross-entropy with label smoothing, and the optimizer is AdamW. The train
 loader draws each row with weight 1/sqrt(n_c). The eval loader keeps the
@@ -341,7 +341,7 @@ class CNN(nn.Module):
         hidden_dim: int,
         dropout: float,
         *,
-        in_features: int = 2352,
+        in_features: int = 49152,
         n_classes: int = 7,
     ) -> None:
         super().__init__()
@@ -617,7 +617,7 @@ class ResNet18(CNN):
     The constructor takes the same arguments as ``CNN``, so ``from_hparams``
     and ``load`` keep the checkpoint keys. Depth, width, and dropout stay on
     that record. The body is ResNet-18. The inherited ``data_loaders`` yield
-    the stored 3x28x28 pixels. The ImageNet classifier is replaced with
+    the stored 3x128x128 pixels. The ImageNet classifier is replaced with
     ``n_classes`` logits. A fit reinitializes that head, then AdamW updates the
     backbone and the head together.
     """
@@ -628,7 +628,7 @@ class ResNet18(CNN):
         hidden_dim: int,
         dropout: float,
         *,
-        in_features: int = 2352,
+        in_features: int = 49152,
         n_classes: int = 7,
     ) -> None:
         super(CNN, self).__init__()
