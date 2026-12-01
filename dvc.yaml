@@ -7,9 +7,11 @@ stages:
     deps:
       - src/derma_mnist/01_get_data.py
       - src/derma_mnist/config.py
-    # outs:
-      # - data/raw_images.parquet
-      # - data/raw_images.npy
+    outs:
+      - data/raw_images.parquet:
+          cache: false
+      - data/raw_images.npy:
+          cache: false
 
   engineer:
     cmd: >
@@ -24,11 +26,13 @@ stages:
       - src/derma_mnist/data_contract.yaml
       - src/derma_mnist/model_contract.py
       - src/derma_mnist/model_contract.yaml
-      - data/raw_images.parquet
-      - data/raw_images.npy
+      # - data/raw_images.parquet
+      # - data/raw_images.npy
     outs:
-      - data/images.parquet
-      - data/pixels.npy
+      - data/images.parquet:
+          cache: false
+      - data/pixels.npy:
+          cache: false
 
   split:
     cmd: >
