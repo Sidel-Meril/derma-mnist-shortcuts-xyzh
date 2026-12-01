@@ -100,6 +100,7 @@ from __future__ import annotations
 import os
 
 from google.colab import userdata
+import wandb
 
 SECRET_NAMES = (
     "DERMA_MODEL",
@@ -109,6 +110,7 @@ SECRET_NAMES = (
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
     "AWS_REGION",
+    "WANDB_API_KEY",
 )
 
 found: list[str] = []
@@ -123,6 +125,9 @@ for name in SECRET_NAMES:
     os.environ[name] = text
     found.append(name)
 print("credentials set:", ", ".join(found) if found else "(none)")
+
+wandb.login()
+print("W&B authentication successful!")
 """
 
 def fetch_colab_freeze() -> str:
@@ -244,7 +249,7 @@ for name in ("dvc.yaml", "dvc.lock"):
     text = path.read_text(encoding="utf-8").replace("uv run python", python)
     path.write_text(text, encoding="utf-8")
 
-!python -m dvc repro
+!python -m dvc repro --force
 """
 
 _FILES_INTRO = (

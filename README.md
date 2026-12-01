@@ -1,10 +1,10 @@
 # DermaMNIST CNN demo
 
-A deep-learning copy of [dl-model-template-smbo](../dl-model-template-smbo). The task is [DermaMNIST](https://github.com/MedMNIST/MedMNIST): 10,015 dermatoscopic images from HAM10000, resized to 3×28×28 and labeled with seven diagnoses. The release is CC BY-NC 4.0. `scripts/pull_dermamnist.py` downloads the official npz from [Zenodo record 10519652](https://zenodo.org/records/10519652).
+A deep-learning copy of [dl-model-template-smbo](../dl-model-template-smbo). The task is [DermaMNIST](https://github.com/MedMNIST/MedMNIST): 10,015 dermatoscopic images from HAM10000, resized to 3×128×128 and labeled with seven diagnoses. The release is CC BY-NC 4.0. `scripts/pull_dermamnist.py` downloads the official npz from [Zenodo record 10519652](https://zenodo.org/records/10519652).
 
-The network keeps each 3×28×28 image. Each hidden block is a 3×3 convolution, ReLU, dropout, and a 2×2 pool, then a linear layer with 7 logits. Channel width follows [CIFAR-10: CNN, CNN, ResNet9 Classifier](https://www.kaggle.com/code/nghihuynh/cifar-10-mlp-cnn-resnet9-classifier) (Apache 2.0). Optuna picks depth, width, dropout, learning rate, weight decay, and batch size.
+The network keeps each 3×128×128 image. Each hidden block is a 3×3 convolution, ReLU, dropout, and a 2×2 pool, then a linear layer with 7 logits. Channel width follows [CIFAR-10: CNN, CNN, ResNet9 Classifier](https://www.kaggle.com/code/nghihuynh/cifar-10-mlp-cnn-resnet9-classifier) (Apache 2.0). Optuna picks depth, width, dropout, learning rate, weight decay, and batch size.
 
-Pixels are scaled with mean 0.5 and standard deviation 0.5. Two hidden layers at width 512 are 3 → 512 → 256, then a 7×7 map and 7 logits. The search also tries one or three hidden layers and widths 128, 256, and 512.
+Pixels are scaled with mean 0.5 and standard deviation 0.5. Two hidden layers at width 512 are 3 → 512 → 256, then a 32×32 map and 7 logits. The search also tries one or three hidden layers and widths 128, 256, and 512.
 
 ## Pipeline
 
@@ -51,4 +51,4 @@ uv run pytest
 uv run dvc repro
 ```
 
-`scripts/pull_dermamnist.py` downloads `dermamnist.npz` into `.cache/dermamnist` and writes `data/raw_images.parquet` and `data/raw_images.npy`. `make get-data` uses that same file. `scripts/generating_benchmark.py` builds the 15 corruption npz files from the cached 28×28 images and writes `data/pull_benchmark/dermamnist/<corruption>.npz` plus a five-cell example grid `<corruption>.png`. `notebooks/dermamnist_cnn.ipynb` walks through the network. Open it from the repo root after `uv sync`.
+`scripts/pull_dermamnist.py` downloads `dermamnist_128.npz` into `.cache/dermamnist` and writes `data/raw_images.parquet` and `data/raw_images.npy`. `make get-data` uses that same file. `scripts/generating_benchmark.py` builds the 15 corruption npz files from the cached 128×128 images and writes `data/pull_benchmark/dermamnist/<corruption>.npz` plus a five-cell example grid `<corruption>.png`. `notebooks/dermamnist_cnn.ipynb` walks through the network. Open it from the repo root after `uv sync`.

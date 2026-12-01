@@ -1,66 +1,75 @@
 schema: '2.0'
 stages:
   get_data:
-    cmd: "/usr/bin/python3 src/derma_mnist/01_get_data.py --out data/raw_images.parquet
+    cmd: "uv run python src/derma_mnist/01_get_data.py --out data/raw_images.parquet
       --images data/raw_images.npy\n"
     deps:
     - path: src/derma_mnist/01_get_data.py
       hash: md5
-      md5: 6679f5e5670749433bfabdd1f52e1eae
-      size: 4508
+      md5: d62728d4b5b6b463227067af80032e06
+      size: 4653
     - path: src/derma_mnist/config.py
       hash: md5
-      md5: 6a8656776f28f8cf45865c82e98a1b7e
-      size: 917
+      md5: 16bd534b81785ef53409a1a75590a66a
+      size: 957
+    outs:
+    - path: data/raw_images.npy
+      hash: md5
+      md5: c12dfc0551d2bf927de1560cf02b77d2
+      size: 492257408
+    - path: data/raw_images.parquet
+      hash: md5
+      md5: 70ee97e587420d71a180ed0e4898b923
+      size: 63760
   engineer:
-    cmd: "/usr/bin/python3 src/derma_mnist/02_engineer.py --raw data/raw_images.parquet
+    cmd: "uv run python src/derma_mnist/02_engineer.py --raw data/raw_images.parquet
       --images data/raw_images.npy --out data/images.parquet --pixels data/pixels.npy\n"
     deps:
     - path: data/raw_images.npy
       hash: md5
-      md5: ef67c2931569abc88dab6dd424b29bda
-      size: 23555408
+      md5: c12dfc0551d2bf927de1560cf02b77d2
+      size: 492257408
     - path: data/raw_images.parquet
       hash: md5
-      md5: 44239d926081b688485cf635407216b7
-      size: 63761
+      md5: 70ee97e587420d71a180ed0e4898b923
+      size: 63760
     - path: src/derma_mnist/02_engineer.py
       hash: md5
-      md5: 38486c8ef2e888f816415c5f2d7648f9
-      size: 2859
+      md5: 94c39749cae1db68712e386d184c62d2
+      size: 2928
     - path: src/derma_mnist/data_contract.py
       hash: md5
-      md5: a10bbf882141ff4193adb9a9eb63952b
-      size: 8925
+      md5: 1eab181766f90af39eda2eac42c83ec1
+      size: 9194
     - path: src/derma_mnist/data_contract.yaml
       hash: md5
-      md5: 6e62b227f272a8aea355d854d3715b49
-      size: 810
+      md5: a3ee6daff682c02952ed78cdf1bac2f9
+      size: 853
     - path: src/derma_mnist/model_contract.py
       hash: md5
       md5: 1409340f885401c00f0e3bcff5ccfd4f
       size: 10362
     - path: src/derma_mnist/model_contract.yaml
       hash: md5
-      md5: 6cc1037a1226f1eb1ef37ec15120697a
-      size: 1114
+      md5: d027c32ff05d2733e69e2f887d9d5c1b
+      size: 1167
     outs:
     - path: data/images.parquet
       hash: md5
-      md5: 636e7b06c47b8d8bb73a63e1af770a10
-      size: 125872
+      md5: e9004c5428715f3300aab999fddbe5d3
+      size: 126432
     - path: data/pixels.npy
       hash: md5
-      md5: 426bdf1b3ddde1a39bb4700cba0b9c7c
-      size: 94221248
+      md5: 1ec309b15616dd6f011929d04748873d
+      size: 1969029248
   split:
-    cmd: "/usr/bin/python3 src/derma_mnist/03_split.py --data data/images.parquet
-      --out data/split.json\n"
+    cmd: "uv run python src/derma_mnist/03_split.py --data data/images.parquet --out
+      data/split.json\n"
     deps:
     - path: data/images.parquet
       hash: md5
-      md5: 636e7b06c47b8d8bb73a63e1af770a10
-      size: 125872
+      md5: e9004c5428715f3300aab999fddbe5d3
+      size: 126432
     - path: src/derma_mnist/03_split.py
       hash: md5
       md5: e890775874c4909307255c2925929a72
@@ -71,8 +80,8 @@ stages:
       size: 10362
     - path: src/derma_mnist/model_contract.yaml
       hash: md5
-      md5: 6cc1037a1226f1eb1ef37ec15120697a
-      size: 1114
+      md5: d027c32ff05d2733e69e2f887d9d5c1b
+      size: 1167
     outs:
     - path: data/split.json
       hash: md5
