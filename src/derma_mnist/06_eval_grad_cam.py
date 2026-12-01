@@ -131,8 +131,8 @@ def _save_grid(
 def _conv_layer(model: CNN) -> torch.nn.Module:
     """Last convolutional stage that still has a spatial grid.
 
-    On a 28×28 input, ResNet-50 ``layer4`` is 1×1. Grad-CAM min-max scales that
-    single cell to zeros, so the hook is ``layer3`` (2×2). The vanilla CNN uses
+    On a 128×128 input, ResNet-50 ``layer4`` is 4×4 and ``layer3`` is 8×8. The
+    hook is ``layer3`` for the finer grid. The vanilla CNN uses
     its last convolution, which keeps the input resolution.
     """
     backbone = getattr(model, "backbone", None)

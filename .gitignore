@@ -26,3 +26,4 @@ reports/plots/*
 reports/benchmark/*
 !reports/benchmark/.gitkeep
 *colab_notebook_dvc.ipynb
+*colab_notebook_dvc*.ipynb
