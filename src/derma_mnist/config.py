@@ -30,5 +30,32 @@ IMAGE_BORDER = 2
 # Sample standard deviation of image brightness on the 0–255 scale (section 08).
 BRIGHTNESS_STD = 19.959
 
+# Lesion map for DermaMNIST from Abhishek, Jain & Hamarneh, "Investigating the
+# Quality of DermaMNIST and Fitzpatrick17k Dermatological Image Datasets",
+# Scientific Data 12, 196 (2025). https://doi.org/10.1038/s41597-025-04382-5
+# The npz has no image or lesion ids. dermamnist_split_info.csv maps each
+# DermaMNIST row (split, index) to its HAM10000 ISIC id, and
+# HAM10000_metadata.csv maps the ISIC id to its lesion id (HAM_xxxxxxx).
+# Code: Apache-2.0. HAM10000 metadata: CC BY-NC 4.0.
+LESION_MAP_BASE = (
+    "https://raw.githubusercontent.com/kakumarabhishek/Corrected-Skin-Image-Datasets/"
+    "ac655ac5a5b93264c57d69d6d520778d915bfc89/DermaMNIST/DermaMNIST_Analysis"
+)
+LESION_MAP_FILES = {
+    "dermamnist_split_info.csv": "de620804ae7c2159c625a70351839fa9",
+    "HAM10000_metadata.csv": "8f85fb1aa29d80a2797247e434deb79d",
+}
+# Images whose lesion the paper found duplicated under a second lesion id in a
+# different split (manual review, Fig. 5). DermaMNIST-C moves them to train.
+MISSED_DUPLICATES_TO_TRAIN = (
+    "ISIC_0024736",
+    "ISIC_0024770",
+    "ISIC_0027820",
+    "ISIC_0029625",
+    "ISIC_0033417",
+    "ISIC_0033481",
+    "ISIC_0033556",
+)
+
 RANDOM_SEED = 7
 EARLY_STOPPING_PATIENCE = 5
