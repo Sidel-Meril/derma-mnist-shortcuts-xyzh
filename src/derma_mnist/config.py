@@ -22,13 +22,18 @@ CACHE = ROOT / ".cache" / "dermamnist"
 
 RAW_COLUMNS = ["image_id", "label", "derma_split"]
 
-IMAGE_HWC = (28, 28, 3)
+# MedMNIST+ 128×128 (dermamnist_128.npz).
+IMAGE_HWC = (128, 128, 3)
+# Flattened model input, 3 × 128 × 128.
+IN_FEATURES = IMAGE_HWC[0] * IMAGE_HWC[1] * IMAGE_HWC[2]
 PIXEL_MEAN = 0.5
 PIXEL_STD = 0.5
-# Outer frame in notebooks/data_analysis.ipynb. A 28×28 image has a 24×24 center.
-IMAGE_BORDER = 2
-# Sample standard deviation of image brightness on the 0–255 scale (section 08).
-BRIGHTNESS_STD = 19.959
+# Outer frame in notebooks/data_analysis.ipynb: 2 px of a 28×28 image, scaled to
+# 128×128 (2 / 28 × 128 ≈ 9). A 128×128 image has a 110×110 center.
+IMAGE_BORDER = 9
+# Sample standard deviation of per-image luma on the 0–255 scale (section 08),
+# all 10,015 images of dermamnist_128.npz. It was 19.959 at 28×28.
+BRIGHTNESS_STD = 19.954
 
 # Lesion map for DermaMNIST from Abhishek, Jain & Hamarneh, "Investigating the
 # Quality of DermaMNIST and Fitzpatrick17k Dermatological Image Datasets",

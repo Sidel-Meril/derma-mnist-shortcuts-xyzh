@@ -1,9 +1,9 @@
 """DermaMNIST CNN, training, and the DVC checkpoint.
 
-The network keeps a 3x28x28 image. Each hidden block is a 3x3 convolution,
+The network keeps a 3x128x128 image. Each hidden block is a 3x3 convolution,
 ReLU, dropout, and a 2x2 pool. A final linear layer emits 7 logits. Channel
 width halves at each extra layer, so two layers at width 512 are 3-512-256,
-then a 7x7 map and 7 logits. Optuna chooses depth, width, dropout, learning
+then a 32x32 map and 7 logits. Optuna chooses depth, width, dropout, learning
 rate, weight decay, and batch size. The loss is focal loss and the optimizer
 is Adam. The train loader flips, randomly crops the inner frame, and shifts
 brightness. The eval loader keeps the stored pixels.
@@ -32,7 +32,14 @@ from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset, TensorDataset
 from torchvision.models import ResNet18_Weights, resnet18
 
-from derma_mnist.config import BRIGHTNESS_STD, IMAGE_BORDER, PIXEL_MEAN, PIXEL_STD, ROOT
+from derma_mnist.config import (
+    BRIGHTNESS_STD,
+    IMAGE_BORDER,
+    IN_FEATURES,
+    PIXEL_MEAN,
+    PIXEL_STD,
+    ROOT,
+)
 
 _MODEL_REPO = "https://github.com/Sidel-Meril/derma-mnist-shortcuts-xyzh.git"
 _MODEL_REMOTE = "demo"
@@ -413,7 +420,7 @@ class CNN(nn.Module):
         hidden_dim: int,
         dropout: float,
         *,
-        in_features: int = 2352,
+        in_features: int = IN_FEATURES,
         n_classes: int = 7,
     ) -> None:
         super().__init__()
@@ -685,7 +692,7 @@ class ResNet18(CNN):
     The constructor takes the same arguments as ``CNN``, so ``from_hparams``
     and ``load`` keep the checkpoint keys. Depth, width, and dropout stay on
     that record. The body is ResNet-18. The inherited ``data_loaders`` yield
-    the stored 3x28x28 pixels. The ImageNet classifier is replaced with
+    the stored 3x128x128 pixels. The ImageNet classifier is replaced with
     ``n_classes`` logits. A fit reinitializes that head, then Adam updates the
     backbone and the head together.
     """
@@ -696,7 +703,7 @@ class ResNet18(CNN):
         hidden_dim: int,
         dropout: float,
         *,
-        in_features: int = 2352,
+        in_features: int = IN_FEATURES,
         n_classes: int = 7,
     ) -> None:
         super(CNN, self).__init__()

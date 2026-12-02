@@ -1,6 +1,6 @@
 """Generate the 15 DermaMNIST corruption npz files from the clean cache.
 
-The clean 28x28 npz comes from ``01_get_data.download``. Each corruption is
+The clean 128x128 npz comes from ``01_get_data.download``. Each corruption is
 applied to the test split at severities 1..5 and saved under
 ``data/pull_benchmark/dermamnist``. Each corruption also gets a five-cell
 example PNG.
@@ -8,7 +8,7 @@ example PNG.
 Usage::
 
     uv run python scripts/generating_benchmark.py
-    uv run python scripts/generating_benchmark.py --source .cache/dermamnist/dermamnist.npz
+    uv run python scripts/generating_benchmark.py --source .cache/dermamnist/dermamnist_128.npz
 """
 
 from __future__ import annotations

@@ -4,9 +4,9 @@
 # The DVC remote is the local folder dvc-remote/, not a bucket.
 # dvc-push reads .env so an s3:// remote can see AWS keys.
 #
-#   pull_dermamnist  Zenodo dermamnist.npz  -> .cache/dermamnist/dermamnist.npz, data/raw_images.*
+#   pull_dermamnist  Zenodo dermamnist_128.npz  -> .cache/dermamnist/dermamnist_128.npz, data/raw_images.*
 #   generating_benchmark  test-split corruptions -> data/pull_benchmark/dermamnist/*.npz
-#   01_get_data   Zenodo dermamnist.npz -> data/raw_images.parquet, data/raw_images.npy
+#   01_get_data   Zenodo dermamnist_128.npz -> data/raw_images.parquet, data/raw_images.npy
 #   02_engineer   normalize to NCHW         -> data/images.parquet, data/pixels.npy
 #   03_split      train, val, and test stay separate -> data/split.json
 #   04_tune       Optuna on train and test -> reports/best_params.json, reports/derma_mlp.db, tuning plots
