@@ -1,6 +1,6 @@
 """Stage 01: load DermaMNIST.
 
-Rows come from the 28x28 RGB DermaMNIST npz (HAM10000, seven classes) published
+Rows come from the 128x128 RGB DermaMNIST npz (HAM10000, seven classes) published
 with MedMNIST under CC BY-NC 4.0. There is no database.
 
 https://zenodo.org/records/10519652
@@ -26,9 +26,9 @@ import pandas as pd
 
 from derma_mnist.config import CACHE, IMAGE_HWC
 
-URL = "https://zenodo.org/records/10519652/files/dermamnist.npz?download=1"
-MD5 = "0744692d530f8e62ec473284d019b0c7"
-NPZ_NAME = "dermamnist.npz"
+URL = "https://zenodo.org/records/10519652/files/dermamnist_128.npz?download=1"
+MD5 = "2defd784463fa5243564e855ed717de1"
+NPZ_NAME = "dermamnist_128.npz"
 SIDES = ("train", "val", "test")
 
 

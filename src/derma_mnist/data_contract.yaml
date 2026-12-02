@@ -1,5 +1,5 @@
 version: 1
-query: https://zenodo.org/records/10519652/files/dermamnist.npz
+query: https://zenodo.org/records/10519652/files/dermamnist_128.npz
 
 columns:
 

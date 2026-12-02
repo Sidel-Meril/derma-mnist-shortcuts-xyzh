@@ -1,7 +1,7 @@
 # Modeling table for the DermaMNIST CNN demo.
 # The pixel tensor is the model input. It is stored as NCHW float32 in
 # data/pixels.npy, aligned to this table's row order. Tabular columns stay
-# in the parquet. The CNN keeps 3x28x28, stacks Conv + ReLU + Dropout + Pool,
+# in the parquet. The CNN keeps 3x128x128, stacks Conv + ReLU + Dropout + Pool,
 # then 7 logits. Channel width follows
 # https://www.kaggle.com/code/nghihuynh/cifar-10-mlp-cnn-resnet9-classifier
 # (Apache 2.0).
@@ -24,7 +24,7 @@ features:
     dtype: float
     nullable: false
     storage: npy
-    shape: [3, 28, 28]
+    shape: [3, 128, 128]
 
 log:
   label_name:

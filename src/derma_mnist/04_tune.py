@@ -94,7 +94,7 @@ def _hparams(trial: optuna.Trial) -> dict[str, float | int]:
         "dropout": trial.suggest_float("dropout", 0.0, 0.3),
         "lr": LEARNING_RATE,
         "weight_decay": WEIGHT_DECAY,
-        "batch_size": trial.suggest_categorical("batch_size", [64, 128, 256]),
+        "batch_size": trial.suggest_categorical("batch_size", [16, 32, 64]),
     }
 
 

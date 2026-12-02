@@ -22,7 +22,7 @@ CACHE = ROOT / ".cache" / "dermamnist"
 
 RAW_COLUMNS = ["image_id", "label", "derma_split"]
 
-IMAGE_HWC = (28, 28, 3)
+IMAGE_HWC = (128, 128, 3)
 PIXEL_MEAN = 0.5
 PIXEL_STD = 0.5
 
