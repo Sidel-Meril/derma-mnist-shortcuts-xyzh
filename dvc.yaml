@@ -7,9 +7,11 @@ stages:
     deps:
       - src/derma_mnist/01_get_data.py
       - src/derma_mnist/config.py
-    # outs:
-      # - data/raw_images.parquet
-      # - data/raw_images.npy
+    outs:
+      - data/raw_images.parquet:
+          cache: false
+      - data/raw_images.npy:
+          cache: false
 
   engineer:
     cmd: >
@@ -67,7 +69,8 @@ stages:
     outs:
       - reports/best_params.json:
             cache: false
-      # - reports/derma_cnn.db
+      - reports/derma_cnn.db:
+          cache: false
       - reports/plots/optimization_history.html
       - reports/plots/param_importances.html
       - reports/plots/parallel_coordinate.html
@@ -193,8 +196,6 @@ stages:
       - src/generator
       - src/derma_mnist/01_get_data.py
       - src/derma_mnist/config.py
-    # outs:
-      # - data/pull_benchmark/dermamnist
 
   benchmark:
     cmd: >
