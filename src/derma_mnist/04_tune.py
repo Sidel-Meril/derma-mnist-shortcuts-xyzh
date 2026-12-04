@@ -5,9 +5,12 @@ cross-validation on the train and test splits together. The val split is not
 read. Every trial has the same epoch budget. A fold stops early when its eval
 focal loss has not improved for ``patience`` epochs, and the trial score
 uses the restored best epoch. Optuna prunes a trial on the running mean of
-fold inverse-support-weighted F1. Each trial fits a pretrained ResNet-50 and
-its new classification head on the shared loaders. Trial settings are depth,
-width, dropout, learning rate, weight decay, and batch size. Trials are stored in a local
+fold inverse-support-weighted F1, checked after every epoch and after every
+fold, once the first ``_WARMUP_STEPS`` steps have passed. Each trial fits a
+pretrained ResNet-50 and its new classification head on the shared loaders.
+Trial settings are learning rate, weight decay, and batch size. ResNet-50 does
+not read depth, width, or dropout, so those are fixed values that keep the
+checkpoint record complete. Trials are stored in a local
 SQLite database and resumed when that file already holds the study. The sampler
 is rebuilt from the config seed by replaying those trials, and that seed is not
 written to the database. When the stored study already has the requested number
@@ -32,6 +35,7 @@ import argparse
 import json
 import math
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -80,15 +84,57 @@ def _save_tuning_plots(
             plot(study).write_html(path)
 
 
+# ResNet-50 does not read depth, width, or dropout. The checkpoint record still
+# needs them, so they are fixed here rather than searched.
+_FIXED_ARCH: dict[str, float | int] = {"n_hidden": 1, "hidden_dim": 128, "dropout": 0.0}
+
+# Steps before the median pruner may stop a trial. Early epochs are noisy.
+_WARMUP_STEPS = 3
+
+
 def _hparams(trial: optuna.Trial) -> dict[str, float | int]:
     return {
-        "n_hidden": trial.suggest_int("n_hidden", 1, 3),
-        "hidden_dim": trial.suggest_categorical("hidden_dim", [128, 256, 512]),
-        "dropout": trial.suggest_float("dropout", 0.0, 0.3),
+        **_FIXED_ARCH,
         "lr": trial.suggest_float("lr", 1e-3, 3e-3, log=True),
         "weight_decay": trial.suggest_float("weight_decay", 1e-6, 3e-4, log=True),
         "batch_size": trial.suggest_categorical("batch_size", [16, 32, 64]),
     }
+
+
+def _step(fold_number: int, epoch: int, epochs: int) -> int:
+    """Optuna step for one epoch of one fold.
+
+    Each fold owns ``epochs + 1`` steps: one per epoch, then one for the fold
+    score of the restored best epoch at ``epoch == epochs``. The same fold and
+    epoch map to the same step in every trial, so the median pruner compares
+    like with like.
+    """
+    return fold_number * (epochs + 1) + epoch
+
+
+def _epoch_reporter(
+    trial: optuna.Trial,
+    fold_scores: list[float],
+    fold_number: int,
+    epochs: int,
+) -> Callable[[int, dict[str, float | None]], None]:
+    """Per-epoch pruning hook for ``fit_from_dataset``.
+
+    Reports the mean of the finished folds' scores and this epoch's eval
+    inverse-support-weighted F1, and raises ``TrialPruned`` when the pruner
+    says so. A weak trial then stops a few epochs into its first fold instead
+    of after a whole fold. ``fold_scores`` is read when each epoch ends.
+    """
+
+    def report(epoch: int, scores: dict[str, float | None]) -> None:
+        value = scores["inv_weight_f1"]
+        if value is None:
+            raise ValueError("inv_weight_f1 is missing")
+        trial.report(float(np.mean([*fold_scores, value])), _step(fold_number, epoch, epochs))
+        if trial.should_prune():
+            raise TrialPruned()
+
+    return report
 
 
 def _sampler(trials: list[optuna.trial.FrozenTrial]) -> TPESampler:
@@ -197,14 +243,18 @@ def run(
                 seed=seed,
                 patience=patience,
                 monitor="loss",
+                on_epoch=_epoch_reporter(trial, scores, fold_number, epochs),
             )
+            del train_loader, val_loader
+            model.to(training_device())
             proba = model.predict_proba(val_x, int(chosen["batch_size"]))
+            model.cpu()
             scored = classification_scores(val_y, proba.argmax(axis=1))
             fold_score = scored["inv_weight_f1"]
             if fold_score is None:
                 raise ValueError("inv_weight_f1 is missing")
             scores.append(fold_score)
-            trial.report(float(np.mean(scores)), fold_number)
+            trial.report(float(np.mean(scores)), _step(fold_number, epochs, epochs))
             if trial.should_prune():
                 raise TrialPruned()
         score = float(np.mean(scores))
@@ -214,7 +264,7 @@ def run(
     study = optuna.create_study(
         direction="maximize",
         sampler=TPESampler(seed=RANDOM_SEED),
-        pruner=MedianPruner(),
+        pruner=MedianPruner(n_warmup_steps=_WARMUP_STEPS),
         study_name="derma_cnn",
         storage=_sqlite_url(storage_path),
         load_if_exists=True,
@@ -230,6 +280,7 @@ def run(
         if key in {"n_hidden", "hidden_dim", "batch_size", "in_features", "n_classes"}
         else float(value)
         for key, value in {
+            **_FIXED_ARCH,
             **study.best_params,
             "in_features": in_features,
             "n_classes": n_classes,
@@ -309,10 +360,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--importances", type=Path, required=True)
     parser.add_argument("--parallel", type=Path, required=True)
     parser.add_argument("--slice", type=Path, required=True)
-    parser.add_argument("--n-trials", type=int, default=50)
+    parser.add_argument("--n-trials", type=int, default=20)
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--patience", type=int, default=EARLY_STOPPING_PATIENCE)
-    parser.add_argument("--n-splits", type=int, default=5)
+    parser.add_argument("--n-splits", type=int, default=3)
     args = parser.parse_args(argv)
     run(
         args.data,
