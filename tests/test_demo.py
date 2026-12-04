@@ -147,12 +147,12 @@ def test_cnn_builds_loaders(tmp_path: Path):
     assert saved["val_idx"] == []
     assert "train_loader" not in split
     assert tuple(test_x.shape[1:]) == (3, 128, 128)
-    assert len(test_loader.dataset) == len(test_rows)
-    assert np.allclose(test_x.numpy(), pixels[test_rows[:taken]])
-    assert np.array_equal(test_y.numpy(), labels[test_rows[:taken]])
+    assert test_loader.rows == len(test_rows)
+    assert np.allclose(test_x.cpu().numpy(), pixels[test_rows[:taken]])
+    assert np.array_equal(test_y.cpu().numpy(), labels[test_rows[:taken]])
 
 
-def test_train_loader_augments_pixels_and_eval_loader_does_not():
+def test_train_and_eval_loaders_keep_stored_pixels():
     features = np.zeros((4, 3, 128, 128), dtype=np.float32)
     features[0, :, 0, 0] = 1.0
     labels = np.arange(4, dtype=np.int64)
@@ -166,18 +166,11 @@ def test_train_loader_augments_pixels_and_eval_loader_does_not():
     )
     eval_x, eval_y = next(iter(eval_loader))
     train_x, train_y = next(iter(train_loader))
-    ordered = features[train_y.numpy()]
     assert tuple(eval_x.shape) == (4, 3, 128, 128)
     assert tuple(train_x.shape) == (4, 3, 128, 128)
-    assert np.allclose(eval_x.numpy(), features)
-    assert np.array_equal(eval_y.numpy(), labels)
-    assert torch.isfinite(train_x).all()
-    assert float(train_x.min()) >= -1.0
-    assert float(train_x.max()) <= 1.0
-    assert not np.allclose(train_x.numpy(), ordered)
-    train_loader.dataset.augment = False
-    clean_x, clean_y = next(iter(train_loader))
-    assert np.allclose(clean_x.numpy(), features[clean_y.numpy()])
+    assert np.allclose(eval_x.cpu().numpy(), features)
+    assert np.array_equal(eval_y.cpu().numpy(), labels)
+    assert np.allclose(train_x.cpu().numpy(), features[train_y.cpu().numpy()])
 
 
 def test_holdout_roundtrip(tmp_path: Path):
@@ -759,6 +752,7 @@ def test_tune_fold_stops_on_loss(monkeypatch: pytest.MonkeyPatch):
         record_scores=False,
         patience=None,
         monitor="loss",
+        on_epoch=None,
     ):
         seen.update(
             epochs=epochs,
@@ -813,6 +807,7 @@ def test_tune_prunes_on_running_inv_weight_f1(monkeypatch: pytest.MonkeyPatch):
         record_scores=False,
         patience=None,
         monitor="loss",
+        on_epoch=None,
     ):
         calls["n"] += 1
         calls["monitor"] = monitor
@@ -845,9 +840,62 @@ def test_tune_prunes_on_running_inv_weight_f1(monkeypatch: pytest.MonkeyPatch):
             trial=trial,
         )
     assert calls == {"n": 1, "monitor": "loss"}
-    assert trial.reported[0][1] == 0
+    assert trial.reported[0][1] == 4
     assert 0.0 <= trial.reported[0][0] <= 1.0
 
+
+
+def test_tune_prunes_inside_a_fold_on_epoch_inv_weight_f1(monkeypatch: pytest.MonkeyPatch):
+    calls = {"n": 0, "epochs": 0}
+
+    def fake(
+        self,
+        train_loader,
+        eval_loader,
+        hparams,
+        *,
+        epochs,
+        seed,
+        record_scores=False,
+        patience=None,
+        monitor="loss",
+        on_epoch=None,
+    ):
+        calls["n"] += 1
+        assert on_epoch is not None
+        for epoch in range(epochs):
+            calls["epochs"] += 1
+            on_epoch(epoch, {"loss": 1.0, "inv_weight_f1": 0.25})
+        return {"train": [0.0], "eval": [0.0]}
+
+    monkeypatch.setattr(CNN, "fit_from_dataset", fake)
+
+    class _Trial:
+        def __init__(self) -> None:
+            self.reported: list[tuple[float, int]] = []
+
+        def report(self, value: float, step: int) -> None:
+            self.reported.append((float(value), step))
+
+        def should_prune(self) -> bool:
+            return True
+
+    trial = _Trial()
+    features = np.zeros((4, 3, 8, 8), dtype=np.float32)
+    labels = np.array([0, 0, 1, 1], dtype=np.int64)
+    fold = (features, labels, features, labels)
+    with pytest.raises(TrialPruned):
+        _stage("04_tune.py")["_cross_val_inv_weight_f1"](
+            [fold, fold],
+            _tiny_hparams(),
+            epochs=4,
+            patience=2,
+            trial_number=0,
+            n_splits=2,
+            trial=trial,
+        )
+    assert calls == {"n": 1, "epochs": 1}
+    assert trial.reported == [(0.25, 0)]
 
 def test_train_monitors_test_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     raw_path, images_path = _write_raw(tmp_path, _sample(n_per_class=2))
@@ -873,6 +921,7 @@ def test_train_monitors_test_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         record_scores=False,
         patience=None,
         monitor="loss",
+        on_epoch=None,
     ):
         seen.update(
             epochs=epochs,

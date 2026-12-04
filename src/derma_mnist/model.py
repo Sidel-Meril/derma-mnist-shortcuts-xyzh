@@ -5,8 +5,9 @@ ReLU, dropout, and a 2x2 pool. A final linear layer emits 7 logits. Channel
 width halves at each extra layer, so two layers at width 512 are 3-512-256,
 then a 32x32 map and 7 logits. Optuna chooses depth, width, dropout, learning
 rate, weight decay, and batch size. The loss is cross-entropy and the optimizer
-is Adam. The train loader flips, randomly crops the inner frame, and shifts
-brightness. The eval loader keeps the stored pixels.
+is Adam. Both loaders feed the stored pixels with no augmentation. Train and
+eval rows sit on the training device for the whole fit. On CUDA the fit runs
+under mixed precision, and channels-last on GPUs with tensor cores.
 
 ``CNN.load`` uses a local checkpoint when one is already on disk. Otherwise the
 latest fit is read from the DVC remote in ``.dvc/config`` with ``dvc.api.open``
@@ -19,6 +20,7 @@ from __future__ import annotations
 import math
 import os
 import random
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -26,9 +28,8 @@ import torch
 from dotenv import load_dotenv
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.data import DataLoader, Dataset, TensorDataset
 
-from derma_mnist.config import BRIGHTNESS_STD, IMAGE_BORDER, PIXEL_MEAN, PIXEL_STD, ROOT
+from derma_mnist.config import ROOT
 
 _MODEL_REPO = "https://github.com/Sidel-Meril/derma-mnist-shortcuts-xyzh.git"
 _MODEL_REMOTE = "demo"
@@ -46,6 +47,41 @@ def training_device() -> torch.device:
     return torch.device("cpu")
 
 
+def _amp_dtype(device: torch.device) -> torch.dtype | None:
+    """Mixed-precision dtype on CUDA, ``None`` on CPU.
+
+    bfloat16 needs no loss scaling and is native from compute capability 8
+    (Ampere). Older cards such as the Colab T4 emulate it slowly, so they use
+    float16 with a ``GradScaler``.
+    """
+    if device.type != "cuda":
+        return None
+    major, _minor = torch.cuda.get_device_capability(device)
+    return torch.bfloat16 if major >= 8 else torch.float16
+
+
+def _channels_last(device: torch.device) -> bool:
+    """Channels-last layout only on GPUs with tensor cores (compute capability 7+).
+
+    On older cards such as Pascal, cuDNN has no fast channels-last kernels, and
+    a ResNet-50 step measured about 6x slower than the default layout.
+    """
+    if device.type != "cuda":
+        return False
+    major, _minor = torch.cuda.get_device_capability(device)
+    return major >= 7
+
+
+def _autocast(device: torch.device) -> torch.autocast:
+    """Autocast on CUDA. A disabled context on CPU keeps float32."""
+    dtype = _amp_dtype(device)
+    return torch.autocast(
+        device.type,
+        dtype=dtype if dtype is not None else torch.bfloat16,
+        enabled=dtype is not None,
+    )
+
+
 def seed_all(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
@@ -59,25 +95,6 @@ _MONITORS = ("loss", "accuracy_micro")
 
 def _snapshot(module: nn.Module) -> dict[str, torch.Tensor]:
     return {key: value.detach().cpu().clone() for key, value in module.state_dict().items()}
-
-
-def _mean_loss(
-    model: nn.Module,
-    loader: DataLoader,
-    criterion: nn.Module,
-    device: torch.device,
-) -> float:
-    model.eval()
-    total = 0.0
-    seen = 0
-    with torch.inference_mode():
-        for batch_x, batch_y in loader:
-            batch_x = batch_x.to(device)
-            batch_y = batch_y.to(device)
-            loss = criterion(model(batch_x), batch_y)
-            total += float(loss.detach().cpu()) * len(batch_y)
-            seen += len(batch_y)
-    return total / seen
 
 
 def _per_class_f1(confusion: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -262,108 +279,101 @@ _RECORDED_SCORES = ("accuracy_macro", "accuracy_micro", "f1_macro", "f1_micro")
 
 def _classify(
     model: nn.Module,
-    loader: DataLoader,
+    loader: Iterable[tuple[torch.Tensor, torch.Tensor]],
     criterion: nn.Module,
     device: torch.device,
 ) -> dict[str, float | None]:
-    """Eval-mode mean loss, and macro and micro accuracy and F1."""
+    """Eval-mode mean loss, and macro and micro accuracy and F1.
+
+    The loss sum and the confusion counts stay on ``device`` until the last
+    batch, so the pass reads back from the GPU once.
+    """
     model.eval()
-    total = 0.0
+    total = torch.zeros((), dtype=torch.float32, device=device)
     seen = 0
-    confusion: np.ndarray | None = None
+    confusion: torch.Tensor | None = None
     with torch.inference_mode():
         for batch_x, batch_y in loader:
             batch_x = batch_x.to(device)
             batch_y = batch_y.to(device)
-            logits = model(batch_x)
+            with _autocast(device):
+                logits = model(batch_x)
+                loss = criterion(logits, batch_y)
+            n_classes = int(logits.shape[1])
             if confusion is None:
-                n_classes = int(logits.shape[1])
-                confusion = np.zeros((n_classes, n_classes), dtype=np.int64)
-            loss = criterion(logits, batch_y)
-            total += float(loss.detach().cpu()) * len(batch_y)
+                confusion = torch.zeros(n_classes * n_classes, dtype=torch.int64, device=device)
+            total += loss.detach().float() * len(batch_y)
             predicted = logits.argmax(dim=1)
-            seen += len(batch_y)
-            np.add.at(
-                confusion,
-                (batch_y.detach().cpu().numpy(), predicted.detach().cpu().numpy()),
-                1,
+            confusion += torch.bincount(
+                batch_y * n_classes + predicted, minlength=n_classes * n_classes
             )
+            seen += len(batch_y)
     if confusion is None or seen == 0:
         raise ValueError("train and eval splits must both be non-empty")
-    scores = _scores(confusion)
-    scores["loss"] = total / seen
+    side = math.isqrt(int(confusion.numel()))
+    scores = _scores(confusion.view(side, side).cpu().numpy())
+    scores["loss"] = float(total) / seen
     return scores
 
 
-def _tensor_dataset(features: np.ndarray, labels: np.ndarray) -> TensorDataset:
-    pixels = torch.from_numpy(np.ascontiguousarray(features))
-    targets = torch.from_numpy(np.ascontiguousarray(np.asarray(labels, dtype=np.int64)))
-    return TensorDataset(pixels, targets)
+class PixelBatches:
+    """Mini-batches of pixels and labels held on the training device.
 
-
-def _augment_image(image: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
-    """Flip, crop the inner frame, and shift brightness. ``image`` is CHW.
-
-    Each axis flips with probability 1/2. The crop drops ``IMAGE_BORDER``
-    pixels on every side, at a random offset, then resizes back to the stored
-    side. Brightness moves by a uniform draw inside ±``BRIGHTNESS_STD`` on the
-    0–255 scale. Those two sizes are the border and the brightness standard
-    deviation from ``notebooks/data_analysis.ipynb``.
+    The rows are copied to the device once, so an epoch does no host-to-device
+    copies and no per-row Python work. Iterating yields ``(pixels, labels)``
+    on that device. With ``shuffle``, each pass draws a new row order from
+    ``generator``; without, rows keep their stored order. On GPUs with tensor
+    cores the pixel batches are channels-last, the layout those cores use for
+    convolutions. ``len`` is the number of batches and ``rows`` is the number
+    of rows.
     """
-    if torch.rand((), generator=generator).item() < 0.5:
-        image = image.flip(-1)
-    if torch.rand((), generator=generator).item() < 0.5:
-        image = image.flip(-2)
-    height, width = int(image.shape[-2]), int(image.shape[-1])
-    margin_h = min(IMAGE_BORDER, (height - 1) // 2)
-    margin_w = min(IMAGE_BORDER, (width - 1) // 2)
-    if margin_h > 0 and margin_w > 0:
-        crop_h = height - 2 * margin_h
-        crop_w = width - 2 * margin_w
-        top = int(torch.randint(0, 2 * margin_h + 1, (), generator=generator).item())
-        left = int(torch.randint(0, 2 * margin_w + 1, (), generator=generator).item())
-        cropped = image[:, top : top + crop_h, left : left + crop_w]
-        image = F.interpolate(
-            cropped.unsqueeze(0),
-            size=(height, width),
-            mode="bilinear",
-            align_corners=False,
-        ).squeeze(0)
-    low = (0.0 - PIXEL_MEAN) / PIXEL_STD
-    high = (1.0 - PIXEL_MEAN) / PIXEL_STD
-    half = BRIGHTNESS_STD / 255.0 / PIXEL_STD
-    shift = (torch.rand((), generator=generator).item() * 2.0 - 1.0) * half
-    return (image + shift).clamp(low, high).contiguous()
-
-
-class _TrainPixels(Dataset):
-    """Train rows. ``augment`` is on while weights update and off while scoring."""
 
     def __init__(
         self,
         features: np.ndarray,
         labels: np.ndarray,
+        *,
+        batch_size: int,
+        shuffle: bool,
         generator: torch.Generator,
+        device: torch.device,
     ) -> None:
-        self.pixels = torch.from_numpy(np.ascontiguousarray(features))
-        self.targets = torch.from_numpy(np.ascontiguousarray(np.asarray(labels, dtype=np.int64)))
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
+        self.pixels = torch.from_numpy(np.ascontiguousarray(features)).to(device)
+        self.targets = torch.from_numpy(
+            np.ascontiguousarray(np.asarray(labels, dtype=np.int64))
+        ).to(device)
+        self.batch_size = int(batch_size)
+        self.shuffle = shuffle
         self.generator = generator
-        self.augment = True
+        self.channels_last = _channels_last(device)
 
-    def __len__(self) -> int:
+    @property
+    def rows(self) -> int:
         return int(self.targets.shape[0])
 
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
-        image = self.pixels[index]
-        if self.augment:
-            image = _augment_image(image, self.generator)
-        return image, self.targets[index]
+    def __len__(self) -> int:
+        return math.ceil(self.rows / self.batch_size)
 
-
-def _set_train_augment(loader: DataLoader, enabled: bool) -> None:
-    dataset = loader.dataset
-    if isinstance(dataset, _TrainPixels):
-        dataset.augment = enabled
+    def __iter__(self) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
+        order = (
+            torch.randperm(self.rows, generator=self.generator).to(self.pixels.device)
+            if self.shuffle
+            else None
+        )
+        for start in range(0, self.rows, self.batch_size):
+            stop = start + self.batch_size
+            if order is None:
+                batch_x = self.pixels[start:stop]
+                batch_y = self.targets[start:stop]
+            else:
+                index = order[start:stop]
+                batch_x = self.pixels[index]
+                batch_y = self.targets[index]
+            if self.channels_last:
+                batch_x = batch_x.contiguous(memory_format=torch.channels_last)
+            yield batch_x, batch_y
 
 
 def _image_side(in_features: int, channels: int = 3) -> int:
@@ -439,29 +449,31 @@ class CNN(nn.Module):
         *,
         batch_size: int,
         seed: int,
-    ) -> tuple[DataLoader, DataLoader]:
-        """Shuffled train loader and an ordered eval loader.
+    ) -> tuple[PixelBatches, PixelBatches]:
+        """Shuffled train batches and ordered eval batches of the stored pixels.
 
-        Train rows are flipped, randomly cropped to the inner frame, and
-        brightness-shifted. Eval rows are the stored pixels.
+        Both sets sit on the training device for the whole fit.
         """
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")
         generator = torch.Generator()
         generator.manual_seed(seed)
-        loader_kwargs = {"pin_memory": True} if training_device().type == "cuda" else {}
-        train_loader = DataLoader(
-            _TrainPixels(train_x, train_y, generator),
+        device = training_device()
+        train_loader = PixelBatches(
+            train_x,
+            train_y,
             batch_size=batch_size,
             shuffle=True,
             generator=generator,
-            **loader_kwargs,
+            device=device,
         )
-        eval_loader = DataLoader(
-            _tensor_dataset(eval_x, eval_y),
+        eval_loader = PixelBatches(
+            eval_x,
+            eval_y,
             batch_size=batch_size,
             shuffle=False,
-            **loader_kwargs,
+            generator=generator,
+            device=device,
         )
         return train_loader, eval_loader
 
@@ -478,6 +490,7 @@ class CNN(nn.Module):
         record_scores: bool = False,
         patience: int | None = None,
         monitor: str = "loss",
+        on_epoch: Callable[[int, dict[str, float | None]], None] | None = None,
     ) -> dict[str, list[float]]:
         """Adam on cross-entropy. Patience restores the best monitored epoch."""
         if len(train_x) == 0 or len(eval_x) == 0:
@@ -499,12 +512,13 @@ class CNN(nn.Module):
             record_scores=record_scores,
             patience=patience,
             monitor=monitor,
+            on_epoch=on_epoch,
         )
 
     def fit_from_dataset(
         self,
-        train_loader: DataLoader,
-        eval_loader: DataLoader,
+        train_loader: Iterable[tuple[torch.Tensor, torch.Tensor]],
+        eval_loader: Iterable[tuple[torch.Tensor, torch.Tensor]],
         hparams: dict[str, float | int],
         *,
         epochs: int,
@@ -512,6 +526,7 @@ class CNN(nn.Module):
         record_scores: bool = False,
         patience: int | None = None,
         monitor: str = "loss",
+        on_epoch: Callable[[int, dict[str, float | None]], None] | None = None,
     ) -> dict[str, list[float]]:
         """Adam on cross-entropy for a fixed epoch budget.
 
@@ -520,8 +535,16 @@ class CNN(nn.Module):
         cross-entropy and is minimized. ``accuracy_micro`` is the eval micro
         accuracy and is maximized. Accuracy and F1 stay on the history and do
         not choose the stopping epoch. With ``record_scores``, macro and micro
-        accuracy and F1 are scored in eval mode on both loaders. That score uses
-        the stored train pixels; augmentation stays on only while weights update.
+        accuracy and F1 are scored in eval mode on both loaders.
+
+        ``on_epoch`` is called after each epoch with the zero-based epoch and
+        the eval scores, including ``loss`` and ``inv_weight_f1``. An exception
+        it raises, such as Optuna's ``TrialPruned``, ends the fit.
+
+        On CUDA the network runs under autocast: bfloat16 on Ampere and newer,
+        float16 with a ``GradScaler`` before that. GPUs with tensor cores also
+        use the channels-last layout. The weights stay float32, and the fitted
+        module returns to the CPU in the default memory layout.
         """
         if epochs < 1:
             raise ValueError("epochs must be at least 1")
@@ -537,6 +560,11 @@ class CNN(nn.Module):
             layer.reset_parameters()
         device = training_device()
         self.to(device)
+        if device.type == "cuda":
+            torch.backends.cudnn.benchmark = True
+        if _channels_last(device):
+            self.to(memory_format=torch.channels_last)
+        scaler = torch.amp.GradScaler(device.type, enabled=_amp_dtype(device) is torch.float16)
         optimizer = torch.optim.Adam(
             self.parameters(),
             lr=float(hparams["lr"]),
@@ -551,44 +579,41 @@ class CNN(nn.Module):
         best_value = math.inf if monitor == "loss" else -math.inf
         best_state: dict[str, torch.Tensor] | None = None
         stale = 0
-        for _epoch in range(epochs):
+        for epoch in range(epochs):
             self.train()
-            _set_train_augment(train_loader, True)
-            total = 0.0
+            total = torch.zeros((), dtype=torch.float32, device=device)
             seen = 0
             for batch_x, batch_y in train_loader:
                 batch_x = batch_x.to(device)
                 batch_y = batch_y.to(device)
                 optimizer.zero_grad(set_to_none=True)
-                loss = criterion(self(batch_x), batch_y)
-                loss.backward()
-                optimizer.step()
-                total += float(loss.detach().cpu()) * len(batch_y)
+                with _autocast(device):
+                    loss = criterion(self(batch_x), batch_y)
+                scaler.scale(loss).backward()
+                scaler.step(optimizer)
+                scaler.update()
+                total += loss.detach().float() * len(batch_y)
                 seen += len(batch_y)
-            history["train"].append(total / seen)
-            _set_train_augment(train_loader, False)
-            eval_scores: dict[str, float | None] | None = None
-            if record_scores or monitor == "accuracy_micro":
-                if record_scores:
-                    train_scores = _classify(self, train_loader, criterion, device)
-                eval_scores = _classify(self, eval_loader, criterion, device)
-                eval_loss = eval_scores["loss"]
-                if eval_loss is None:
-                    raise ValueError("eval loss is missing")
-                history["eval"].append(eval_loss)
-                if record_scores:
-                    for name in _RECORDED_SCORES:
-                        history[f"{name}_train"].append(train_scores[name])
-                        history[f"{name}_eval"].append(eval_scores[name])
-            else:
-                history["eval"].append(_mean_loss(self, eval_loader, criterion, device))
+            history["train"].append(float(total) / seen)
+            if record_scores:
+                train_scores = _classify(self, train_loader, criterion, device)
+                for name in _RECORDED_SCORES:
+                    history[f"{name}_train"].append(train_scores[name])
+            eval_scores = _classify(self, eval_loader, criterion, device)
+            eval_loss = eval_scores["loss"]
+            if eval_loss is None:
+                raise ValueError("eval loss is missing")
+            history["eval"].append(eval_loss)
+            if record_scores:
+                for name in _RECORDED_SCORES:
+                    history[f"{name}_eval"].append(eval_scores[name])
+            if on_epoch is not None:
+                on_epoch(epoch, eval_scores)
             if patience is None:
                 continue
             if monitor == "loss":
                 current = history["eval"][-1]
             else:
-                if eval_scores is None:
-                    raise ValueError("accuracy_micro is missing")
                 score = eval_scores["accuracy_micro"]
                 if score is None:
                     raise ValueError("accuracy_micro is missing")
@@ -606,21 +631,26 @@ class CNN(nn.Module):
             self.load_state_dict(best_state)
         self.eval()
         self.cpu()
+        self.to(memory_format=torch.contiguous_format)
         return history
 
     @torch.inference_mode()
     def predict_proba(self, pixels: np.ndarray, batch_size: int) -> np.ndarray:
-        """Class probabilities. Column order is the label index."""
+        """Class probabilities. Column order is the label index.
+
+        Runs on the module's current device, under autocast on CUDA.
+        """
         device = next(self.parameters()).device
         self.eval()
-        chunks: list[np.ndarray] = []
+        chunks: list[torch.Tensor] = []
         for start in range(0, len(pixels), batch_size):
             batch = torch.from_numpy(np.ascontiguousarray(pixels[start : start + batch_size])).to(
                 device
             )
-            logits = self(batch)
-            chunks.append(torch.softmax(logits, dim=1).detach().cpu().numpy())
-        return np.concatenate(chunks, axis=0)
+            with _autocast(device):
+                logits = self(batch)
+            chunks.append(torch.softmax(logits.float(), dim=1))
+        return torch.cat(chunks).cpu().numpy()
 
     def save(
         self,
