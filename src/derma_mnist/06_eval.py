@@ -10,7 +10,7 @@ Usage::
 
     python src/derma_mnist/06_eval.py \
         --data data/images.parquet --pixels data/pixels.npy \
-        --split data/split.json --model models/checkpoints/derma_cnn.pt \
+        --split data/split.json --model models/checkpoints/derma_most_frequent.joblib \
         --train-metrics reports/evaluation_train.json \
         --test-metrics reports/evaluation_test.json \
         --val-metrics reports/evaluation_val.json \
@@ -54,7 +54,7 @@ from sklearn.metrics import (
 )
 
 from derma_mnist.config import MODELING_CONTRACT_PATH, PIXEL_MEAN, PIXEL_STD
-from derma_mnist.model import CNN, classification_scores
+from derma_mnist.model import MostFrequent, classification_scores
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import finish, log_charts, log_metrics, log_per_class, run_config, start
 
@@ -581,11 +581,10 @@ def run(
     batch, pixels = contract.read(data_path, pixels_path)
     split = json.loads(split_path.read_text(encoding="utf-8"))
     labels = batch[contract.target].detach().cpu().numpy()
-    bundle = CNN.load(model_path)
+    bundle = MostFrequent.load(model_path)
     if list(bundle["columns"]) != list(contract.features):
         raise ValueError("checkpoint columns do not match the model contract features")
     hparams = bundle["hparams"]
-    batch_size = int(hparams["batch_size"])
     n_train = len(split["train_idx"])
     n_val = len(split["val_idx"])
     n_test = len(split["test_idx"])
@@ -651,7 +650,7 @@ def run(
             else:
                 y_true = np.asarray(labels[rows], dtype=np.int64)
                 features = contract.feature_matrix(pixels, rows)
-                proba = model.predict_proba(features, batch_size)
+                proba = model.predict_proba(features)
                 pred = proba.argmax(axis=1).astype("int64")
             metrics = _metrics(y_true, proba, pred, n_train, n_val, n_test)
             per_class = _per_class_metrics(y_true, pred, contract)

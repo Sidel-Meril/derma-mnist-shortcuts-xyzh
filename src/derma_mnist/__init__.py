@@ -1,5 +1,5 @@
-"""DermaMNIST CNN demo of the ml-model-template stage layout."""
+"""DermaMNIST majority-class baseline of the ml-model-template stage layout."""
 
-from derma_mnist.model import CNN
+from derma_mnist.model import MostFrequent
 
-__all__ = ["CNN"]
+__all__ = ["MostFrequent"]

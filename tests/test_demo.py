@@ -6,25 +6,19 @@ import json
 import runpy
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
-import optuna
 import pandas as pd
 import pandera.errors
 import pytest
-import torch
-from optuna.exceptions import TrialPruned
-from torch.utils.data import DataLoader
 
 import derma_mnist.model as model_lib
 from derma_mnist.config import (
     DATA_CONTRACT_PATH,
-    EARLY_STOPPING_PATIENCE,
     MODELING_CONTRACT_PATH,
     project_root,
 )
 from derma_mnist.data_contract import DataContract
-from derma_mnist.model import CNN
+from derma_mnist.model import MostFrequent
 from derma_mnist.model_contract import ModelingContract
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -121,115 +115,15 @@ def test_official_derma_split_is_kept(tmp_path: Path):
     assert payload["test_idx"] == [2, 3]
 
 
-def test_cnn_builds_loaders(tmp_path: Path):
-    raw_path, images_path = _write_raw(tmp_path, _sample(n_per_class=2))
-    data_path = tmp_path / "images.parquet"
-    pixels_path = tmp_path / "pixels.npy"
-    _stage("02_engineer.py")["run"](raw_path, images_path, data_path, pixels_path)
-    split = _stage("03_split.py")["run"](data_path, tmp_path / "split.json", test_size=0.5)
-    saved = json.loads((tmp_path / "split.json").read_text(encoding="utf-8"))
-    contract = ModelingContract.load(MODELING_CONTRACT_PATH)
-    _batch, pixels = contract.read(data_path, pixels_path)
-    labels = _batch[contract.target].detach().cpu().numpy()
-    train_rows = np.asarray(split["train_idx"])
-    test_rows = np.asarray(split["test_idx"])
-    _train_loader, test_loader = CNN.data_loaders(
-        contract.feature_matrix(pixels, train_rows),
-        labels[train_rows],
-        contract.feature_matrix(pixels, test_rows),
-        labels[test_rows],
-        batch_size=4,
-        seed=7,
-    )
-    test_x, test_y = next(iter(test_loader))
-    taken = len(test_x)
-    assert set(saved) == {"train_idx", "val_idx", "test_idx"}
-    assert saved["val_idx"] == []
-    assert "train_loader" not in split
-    assert tuple(test_x.shape[1:]) == (3, 128, 128)
-    assert test_loader.rows == len(test_rows)
-    assert np.allclose(test_x.cpu().numpy(), pixels[test_rows[:taken]])
-    assert np.array_equal(test_y.cpu().numpy(), labels[test_rows[:taken]])
-
-
-def test_train_and_eval_loaders_keep_stored_pixels():
-    features = np.zeros((4, 3, 128, 128), dtype=np.float32)
-    features[0, :, 0, 0] = 1.0
-    labels = np.arange(4, dtype=np.int64)
-    train_loader, eval_loader = CNN.data_loaders(
-        features,
-        labels,
-        features,
-        labels,
-        batch_size=4,
-        seed=7,
-    )
-    eval_x, eval_y = next(iter(eval_loader))
-    train_x, train_y = next(iter(train_loader))
-    assert tuple(eval_x.shape) == (4, 3, 128, 128)
-    assert tuple(train_x.shape) == (4, 3, 128, 128)
-    assert np.allclose(eval_x.cpu().numpy(), features)
-    assert np.array_equal(eval_y.cpu().numpy(), labels)
-    assert np.allclose(train_x.cpu().numpy(), features[train_y.cpu().numpy()])
-
-
 def test_holdout_roundtrip(tmp_path: Path):
     raw_path, images_path = _write_raw(tmp_path, _sample())
     data_path = tmp_path / "images.parquet"
     pixels_path = tmp_path / "pixels.npy"
     split_path = tmp_path / "split.json"
-    params_path = tmp_path / "best_params.json"
-    storage_path = tmp_path / "derma_cnn.db"
-    history_path = tmp_path / "optimization_history.html"
-    importances_path = tmp_path / "param_importances.html"
-    parallel_path = tmp_path / "parallel_coordinate.html"
-    slice_path = tmp_path / "parameter_slice.html"
-    model_path = tmp_path / "derma_cnn.pt"
-    plot_path = tmp_path / "loss.png"
-    accuracy_path = tmp_path / "accuracy.png"
-    f1_path = tmp_path / "f1.png"
-    tune_paths = {
-        "storage_path": storage_path,
-        "history_path": history_path,
-        "importances_path": importances_path,
-        "parallel_path": parallel_path,
-        "slice_path": slice_path,
-    }
+    model_path = tmp_path / "derma_most_frequent.joblib"
     _stage("02_engineer.py")["run"](raw_path, images_path, data_path, pixels_path)
     split = _stage("03_split.py")["run"](data_path, split_path, test_size=0.5)
-    tuned = _stage("04_tune.py")["run"](
-        data_path,
-        pixels_path,
-        split_path,
-        params_path,
-        n_trials=1,
-        epochs=1,
-        n_splits=2,
-        **tune_paths,
-    )
-    for path in (history_path, importances_path, parallel_path, slice_path):
-        path.unlink()
-    resumed = _stage("04_tune.py")["run"](
-        data_path,
-        pixels_path,
-        split_path,
-        params_path,
-        n_trials=1,
-        epochs=1,
-        n_splits=2,
-        **tune_paths,
-    )
-    _stage("05_train.py")["run"](
-        data_path,
-        pixels_path,
-        split_path,
-        params_path,
-        model_path,
-        epochs=1,
-        plot_path=plot_path,
-        accuracy_path=accuracy_path,
-        f1_path=f1_path,
-    )
+    _stage("05_train.py")["run"](data_path, split_path, model_path)
     written = _stage("06_eval.py")["run"](
         data_path,
         pixels_path,
@@ -258,41 +152,6 @@ def test_holdout_roundtrip(tmp_path: Path):
         per_class_val_path=tmp_path / "per_class_metrics_val.json",
     )
 
-    assert set(tuned["params"]) >= {
-        "n_hidden",
-        "hidden_dim",
-        "dropout",
-        "lr",
-        "weight_decay",
-        "batch_size",
-        "in_features",
-        "n_classes",
-    }
-    assert tuned["params"]["in_features"] == 49152
-    assert tuned["params"]["n_classes"] == 7
-    assert 0.0 <= float(tuned["val_inv_weight_f1"]) <= 1.0
-    stored = optuna.load_study(
-        study_name="derma_cnn",
-        storage="sqlite:///" + storage_path.resolve().as_posix(),
-    )
-    assert len(stored.trials) == 1
-    assert stored.best_value == pytest.approx(float(tuned["val_inv_weight_f1"]))
-    assert "trials" not in resumed
-    assert float(resumed["val_inv_weight_f1"]) == pytest.approx(float(tuned["val_inv_weight_f1"]))
-    saved_params = json.loads(params_path.read_text(encoding="utf-8"))
-    assert set(saved_params) == {
-        "params",
-        "val_inv_weight_f1",
-        "n_trials",
-        "epochs",
-        "n_splits",
-    }
-    for path in (plot_path, accuracy_path, f1_path):
-        assert path.read_bytes().startswith(b"\x89PNG")
-    for path in (history_path, importances_path, parallel_path, slice_path):
-        html = path.read_text(encoding="utf-8").lower()
-        assert "<html" in html
-        assert "plotly" in html
     for name in ("train", "test", "val"):
         metrics = written[name]
         assert metrics["n_train"] == len(split["train_idx"])
@@ -407,381 +266,6 @@ def test_zenodo_source_and_local_dvc():
     assert "s3://" not in config
 
 
-def test_benchmark_flip_grids(tmp_path: Path):
-    images = np.zeros((4, 128, 128, 3), dtype=np.uint8)
-    images[0] = 255
-    labels = np.array([1, 2, 3, 4], dtype=np.int64)
-    model = CNN(n_hidden=1, hidden_dim=8, dropout=0.0, in_features=49152, n_classes=7)
-    with torch.no_grad():
-        model.logits.weight.zero_()
-        model.logits.bias.zero_()
-        model.logits.bias[0] = 10.0
-    model_path = tmp_path / "derma_cnn.pt"
-    model.save(
-        model_path,
-        ["pixels"],
-        {
-            "n_hidden": 1,
-            "hidden_dim": 8,
-            "dropout": 0.0,
-            "in_features": 49152,
-            "n_classes": 7,
-            "lr": 1e-3,
-            "weight_decay": 0.0,
-            "batch_size": 4,
-        },
-    )
-    benchmark = tmp_path / "dermamnist"
-    benchmark.mkdir()
-    np.savez(
-        benchmark / "brightness.npz",
-        train_images=images,
-        train_labels=labels,
-        test_images=images,
-        test_labels=labels,
-    )
-    train_png = tmp_path / "typical_errors_train.png"
-    test_png = tmp_path / "typical_errors_test.png"
-    flips_report = tmp_path / "benchmark" / "flips_report.json"
-    written = _stage("07_benchmark.py")["run"](
-        model_path, benchmark, train_png, test_png, flips_report
-    )
-    assert written == {"train": 4, "test": 4}
-    for path in (train_png, test_png):
-        grid = plt.imread(path)
-        assert grid.ndim == 3
-        assert float(grid.std()) > 0.01
-    names = next(
-        column.categories
-        for column in ModelingContract.load(MODELING_CONTRACT_PATH).columns
-        if column.name == "label_name"
-    )
-    assert names is not None
-    payload = json.loads(flips_report.read_text(encoding="utf-8"))
-    assert set(payload) == {"train", "test"}
-    for split_name in ("train", "test"):
-        rows = payload[split_name]
-        assert [row["label_name"] for row in rows] == list(names)
-        assert sum(row["flips"] for row in rows) == 4
-        for index, row in enumerate(rows):
-            assert set(row) == {"label_name", "flips", "class_size", "flip_percent"}
-            if index in {1, 2, 3, 4}:
-                assert row["flips"] == 1
-                assert row["class_size"] == 1
-                assert row["flip_percent"] == 100.0
-            else:
-                assert row["flips"] == 0
-                assert row["class_size"] == 0
-                assert row["flip_percent"] == 0.0
-
-    test_only = tmp_path / "test_only"
-    test_only.mkdir()
-    np.savez(test_only / "contrast.npz", test_images=images, test_labels=labels)
-    empty_train = tmp_path / "empty_train.png"
-    only_test = tmp_path / "only_test.png"
-    empty_report = tmp_path / "benchmark" / "flips_empty.json"
-    written = _stage("07_benchmark.py")["run"](
-        model_path, test_only, empty_train, only_test, empty_report
-    )
-    assert written == {"train": 0, "test": 4}
-    empty_payload = json.loads(empty_report.read_text(encoding="utf-8"))
-    assert sum(row["class_size"] for row in empty_payload["train"]) == 0
-    assert sum(row["flips"] for row in empty_payload["test"]) == 4
-    assert empty_train.read_bytes().startswith(b"\x89PNG")
-    assert float(plt.imread(only_test).std()) > 0.01
-
-
-def test_generating_benchmark_writes_corruption_npz(tmp_path: Path):
-    from generator import NAMES
-    from generator.benchmark import write
-
-    images = np.zeros((5, 128, 128, 3), dtype=np.uint8)
-    images[0] = 255
-    labels = np.arange(1, 6, dtype=np.int64)
-    source = tmp_path / "clean.npz"
-    np.savez(
-        source,
-        train_images=images,
-        train_labels=labels,
-        val_images=images,
-        val_labels=labels,
-        test_images=images,
-        test_labels=labels,
-    )
-    out = tmp_path / "dermamnist"
-    written = write(source, out, severities=(1,), seed=0)
-    assert [path.stem for path in written] == list(NAMES)
-    with np.load(out / "brightness_down.npz") as blob:
-        assert blob["test_images"].shape == (5, 128, 128, 3)
-        assert blob["test_images"].dtype == np.uint8
-        assert set(blob.files) == {"test_images", "test_labels"}
-        assert np.array_equal(blob["test_labels"], labels)
-        assert int(blob["test_images"][0].mean()) < 255
-    for name in NAMES:
-        grid_path = out / f"{name}.png"
-        assert grid_path.read_bytes().startswith(b"\x89PNG")
-        grid = plt.imread(grid_path)
-        assert grid.ndim == 3
-        assert grid.shape[1] > grid.shape[0]
-        assert float(grid.std()) > 0.01
-    script = (ROOT / "scripts" / "generating_benchmark.py").read_text(encoding="utf-8")
-    assert "generating_benchmark" in script
-    assert 'sides=("test",)' in script
-    assert "11471504" not in script
-    assert not (ROOT / "scripts" / "pull_benchmark.py").is_file()
-
-
-def test_grad_cam_panels(tmp_path: Path):
-    contract = ModelingContract.load(MODELING_CONTRACT_PATH)
-    names = next(column.categories for column in contract.columns if column.name == "label_name")
-    assert names is not None
-    labels = np.array([0, 1, 1, 1, 1, 1], dtype=np.int64)
-    pixels = np.zeros((len(labels), 3, 128, 128), dtype=np.float32)
-    pixels[:2] = -1.0
-    pixels[2:] = 1.0
-    frame = pd.DataFrame(
-        {
-            "image_id": np.arange(1, len(labels) + 1),
-            "label": labels,
-            "label_name": [names[int(label)] for label in labels],
-            "derma_split": ["test"] * len(labels),
-            "pixel_mean": pixels.mean(axis=(1, 2, 3)),
-        }
-    )
-    data_path = tmp_path / "images.parquet"
-    pixels_path = tmp_path / "pixels.npy"
-    frame.to_parquet(data_path, index=False)
-    np.save(pixels_path, pixels)
-    split_path = tmp_path / "split.json"
-    split_path.write_text(
-        json.dumps({"train_idx": [0], "test_idx": list(range(len(labels)))}),
-        encoding="utf-8",
-    )
-    model = CNN(n_hidden=1, hidden_dim=4, dropout=0.0, in_features=49152, n_classes=7)
-    with torch.no_grad():
-        model.hidden[0].weight.fill_(0.01)
-        model.hidden[0].bias.zero_()
-        model.logits.weight.zero_()
-        model.logits.bias.zero_()
-        model.logits.bias[0] = 0.1
-        model.logits.weight[1].fill_(1.0)
-    model_path = tmp_path / "derma_cnn.pt"
-    model.save(
-        model_path,
-        ["pixels"],
-        {
-            "n_hidden": 1,
-            "hidden_dim": 4,
-            "dropout": 0.0,
-            "in_features": 49152,
-            "n_classes": 7,
-            "lr": 1e-3,
-            "weight_decay": 0.0,
-            "batch_size": 4,
-        },
-    )
-    paths = {
-        name: tmp_path / f"grad_cam_{name}.png" for name in ("correct", "incorrect")
-    }
-    written = _stage("06_eval_grad_cam.py")["run"](
-        data_path,
-        pixels_path,
-        split_path,
-        model_path,
-        paths["correct"],
-        paths["incorrect"],
-    )
-    assert set(written) == set(paths)
-    correct = plt.imread(paths["correct"])
-    incorrect = plt.imread(paths["incorrect"])
-    for grid in (correct, incorrect):
-        assert grid.ndim == 3
-        assert float(grid.std()) > 0.01
-    assert correct.shape[0] > incorrect.shape[0]
-
-
-def _tiny_hparams() -> dict[str, float | int]:
-    return {
-        "n_hidden": 1,
-        "hidden_dim": 4,
-        "dropout": 0.0,
-        "lr": 0.05,
-        "weight_decay": 0.0,
-        "batch_size": 4,
-        "in_features": 192,
-        "n_classes": 2,
-    }
-
-
-def _clone_weights(module: CNN) -> dict[str, torch.Tensor]:
-    return {key: value.detach().cpu().clone() for key, value in module.state_dict().items()}
-
-
-def _tiny_loaders() -> tuple[CNN, DataLoader, DataLoader]:
-    model = CNN.from_hparams(_tiny_hparams())
-    features = np.random.default_rng(0).standard_normal((8, 3, 8, 8)).astype(np.float32)
-    labels = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=np.int64)
-    train_loader, eval_loader = model.data_loaders(
-        features,
-        labels,
-        features,
-        labels,
-        batch_size=4,
-        seed=0,
-    )
-    return model, train_loader, eval_loader
-
-
-def _same_weights(model: CNN, snapshot: dict[str, torch.Tensor]) -> bool:
-    current = _clone_weights(model)
-    return current.keys() == snapshot.keys() and all(
-        torch.equal(current[key], snapshot[key]) for key in current
-    )
-
-
-def test_loss_monitor_restores_the_best_epoch(monkeypatch: pytest.MonkeyPatch):
-    model, train_loader, eval_loader = _tiny_loaders()
-    planned = [0.5, 0.2, 0.9, 0.9]
-    snapshots: list[dict[str, torch.Tensor]] = []
-    real = model_lib._classify
-
-    def fake(net, loader, criterion, device):
-        scores = real(net, loader, criterion, device)
-        if loader is eval_loader:
-            scores["loss"] = planned[len(snapshots)]
-            snapshots.append(_clone_weights(net))
-        return scores
-
-    monkeypatch.setattr(model_lib, "_classify", fake)
-    history = model.fit_from_dataset(
-        train_loader,
-        eval_loader,
-        _tiny_hparams(),
-        epochs=4,
-        seed=0,
-        record_scores=True,
-        patience=1,
-        monitor="loss",
-    )
-    assert history["eval"] == [0.5, 0.2, 0.9]
-    assert len(history["accuracy_micro_eval"]) == 3
-    assert not torch.equal(snapshots[0]["logits.bias"], snapshots[1]["logits.bias"])
-    assert _same_weights(model, snapshots[1])
-
-
-def test_loss_monitor_keeps_best_weights_when_the_budget_is_used(monkeypatch: pytest.MonkeyPatch):
-    model, train_loader, eval_loader = _tiny_loaders()
-    planned = [0.5, 0.2, 0.9]
-    snapshots: list[dict[str, torch.Tensor]] = []
-    real = model_lib._classify
-
-    def fake(net, loader, criterion, device):
-        scores = real(net, loader, criterion, device)
-        if loader is eval_loader:
-            scores["loss"] = planned[len(snapshots)]
-            snapshots.append(_clone_weights(net))
-        return scores
-
-    monkeypatch.setattr(model_lib, "_classify", fake)
-    history = model.fit_from_dataset(
-        train_loader,
-        eval_loader,
-        _tiny_hparams(),
-        epochs=3,
-        seed=0,
-        record_scores=True,
-        patience=5,
-        monitor="loss",
-    )
-    assert len(history["train"]) == 3
-    assert _same_weights(model, snapshots[1])
-
-
-def test_accuracy_monitor_stops_a_fixed_epoch_budget(monkeypatch: pytest.MonkeyPatch):
-    model, train_loader, eval_loader = _tiny_loaders()
-    planned = [0.25, 0.75, 0.1, 0.1]
-    snapshots: list[dict[str, torch.Tensor]] = []
-    real = model_lib._classify
-
-    def fake(net, loader, criterion, device):
-        scores = real(net, loader, criterion, device)
-        if loader is eval_loader:
-            scores["accuracy_micro"] = planned[len(snapshots)]
-            snapshots.append(_clone_weights(net))
-        return scores
-
-    monkeypatch.setattr(model_lib, "_classify", fake)
-    history = model.fit_from_dataset(
-        train_loader,
-        eval_loader,
-        _tiny_hparams(),
-        epochs=4,
-        seed=0,
-        patience=1,
-        monitor="accuracy_micro",
-    )
-    assert len(history["eval"]) == 3
-    assert "accuracy_micro_eval" not in history
-    assert _same_weights(model, snapshots[1])
-
-
-def test_without_patience_the_epoch_budget_runs_in_full():
-    model, train_loader, eval_loader = _tiny_loaders()
-    history = model.fit_from_dataset(
-        train_loader,
-        eval_loader,
-        _tiny_hparams(),
-        epochs=3,
-        seed=0,
-    )
-    assert len(history["train"]) == 3
-    assert len(history["eval"]) == 3
-
-
-def test_tune_fold_stops_on_loss(monkeypatch: pytest.MonkeyPatch):
-    seen: dict[str, object] = {}
-
-    def fake(
-        self,
-        train_loader,
-        eval_loader,
-        hparams,
-        *,
-        epochs,
-        seed,
-        record_scores=False,
-        patience=None,
-        monitor="loss",
-        on_epoch=None,
-    ):
-        seen.update(
-            epochs=epochs,
-            patience=patience,
-            monitor=monitor,
-            record_scores=record_scores,
-        )
-        return {"train": [0.0], "eval": [0.0]}
-
-    monkeypatch.setattr(CNN, "fit_from_dataset", fake)
-    features = np.zeros((4, 3, 8, 8), dtype=np.float32)
-    labels = np.array([0, 0, 1, 1], dtype=np.int64)
-    score = _stage("04_tune.py")["_cross_val_inv_weight_f1"](
-        [(features, labels, features, labels)],
-        _tiny_hparams(),
-        epochs=4,
-        patience=2,
-        trial_number=0,
-        n_splits=2,
-    )
-    assert seen == {
-        "epochs": 4,
-        "patience": 2,
-        "monitor": "loss",
-        "record_scores": False,
-    }
-    assert 0.0 <= score <= 1.0
-
-
 def test_inv_weight_f1_uses_inverse_support():
     scored = model_lib.classification_scores(
         np.array([0, 0, 0, 1]),
@@ -793,167 +277,40 @@ def test_inv_weight_f1_uses_inverse_support():
     assert empty["inv_weight_f1"] == 0.0
 
 
-def test_tune_prunes_on_running_inv_weight_f1(monkeypatch: pytest.MonkeyPatch):
-    calls = {"n": 0, "monitor": ""}
-
-    def fake(
-        self,
-        train_loader,
-        eval_loader,
-        hparams,
-        *,
-        epochs,
-        seed,
-        record_scores=False,
-        patience=None,
-        monitor="loss",
-        on_epoch=None,
-    ):
-        calls["n"] += 1
-        calls["monitor"] = monitor
-        return {"train": [0.0], "eval": [0.0]}
-
-    monkeypatch.setattr(CNN, "fit_from_dataset", fake)
-
-    class _Trial:
-        def __init__(self) -> None:
-            self.reported: list[tuple[float, int]] = []
-
-        def report(self, value: float, step: int) -> None:
-            self.reported.append((float(value), step))
-
-        def should_prune(self) -> bool:
-            return True
-
-    trial = _Trial()
-    features = np.zeros((4, 3, 8, 8), dtype=np.float32)
-    labels = np.array([0, 0, 1, 1], dtype=np.int64)
-    fold = (features, labels, features, labels)
-    with pytest.raises(TrialPruned):
-        _stage("04_tune.py")["_cross_val_inv_weight_f1"](
-            [fold, fold],
-            _tiny_hparams(),
-            epochs=4,
-            patience=2,
-            trial_number=0,
-            n_splits=2,
-            trial=trial,
-        )
-    assert calls == {"n": 1, "monitor": "loss"}
-    assert trial.reported[0][1] == 4
-    assert 0.0 <= trial.reported[0][0] <= 1.0
-
-
-
-def test_tune_prunes_inside_a_fold_on_epoch_inv_weight_f1(monkeypatch: pytest.MonkeyPatch):
-    calls = {"n": 0, "epochs": 0}
-
-    def fake(
-        self,
-        train_loader,
-        eval_loader,
-        hparams,
-        *,
-        epochs,
-        seed,
-        record_scores=False,
-        patience=None,
-        monitor="loss",
-        on_epoch=None,
-    ):
-        calls["n"] += 1
-        assert on_epoch is not None
-        for epoch in range(epochs):
-            calls["epochs"] += 1
-            on_epoch(epoch, {"loss": 1.0, "inv_weight_f1": 0.25})
-        return {"train": [0.0], "eval": [0.0]}
-
-    monkeypatch.setattr(CNN, "fit_from_dataset", fake)
-
-    class _Trial:
-        def __init__(self) -> None:
-            self.reported: list[tuple[float, int]] = []
-
-        def report(self, value: float, step: int) -> None:
-            self.reported.append((float(value), step))
-
-        def should_prune(self) -> bool:
-            return True
-
-    trial = _Trial()
-    features = np.zeros((4, 3, 8, 8), dtype=np.float32)
-    labels = np.array([0, 0, 1, 1], dtype=np.int64)
-    fold = (features, labels, features, labels)
-    with pytest.raises(TrialPruned):
-        _stage("04_tune.py")["_cross_val_inv_weight_f1"](
-            [fold, fold],
-            _tiny_hparams(),
-            epochs=4,
-            patience=2,
-            trial_number=0,
-            n_splits=2,
-            trial=trial,
-        )
-    assert calls == {"n": 1, "epochs": 1}
-    assert trial.reported == [(0.25, 0)]
-
-def test_train_monitors_test_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    raw_path, images_path = _write_raw(tmp_path, _sample(n_per_class=2))
+def test_train_fits_the_train_majority_class(tmp_path: Path):
+    images, labels, splits = _sample(n_per_class=4)
+    extra = 3
+    images = np.concatenate([images, np.zeros((extra, 128, 128, 3), dtype=np.uint8)])
+    labels = np.concatenate([labels, np.full(extra, 5, dtype=np.int64)])
+    splits = np.concatenate([splits, np.array(["train"] * extra)])
+    raw_path, images_path = _write_raw(tmp_path, (images, labels, splits))
     data_path = tmp_path / "images.parquet"
     pixels_path = tmp_path / "pixels.npy"
     _stage("02_engineer.py")["run"](raw_path, images_path, data_path, pixels_path)
-    _stage("03_split.py")["run"](data_path, tmp_path / "split.json", test_size=0.5)
-    params = _tiny_hparams()
-    params["in_features"] = 49152
-    params["n_classes"] = 7
-    params_path = tmp_path / "best_params.json"
-    params_path.write_text(json.dumps({"params": params}), encoding="utf-8")
-    seen: dict[str, object] = {}
-
-    def fake(
-        self,
-        train_loader,
-        eval_loader,
-        hparams,
-        *,
-        epochs,
-        seed,
-        record_scores=False,
-        patience=None,
-        monitor="loss",
-        on_epoch=None,
-    ):
-        seen.update(
-            epochs=epochs,
-            patience=patience,
-            monitor=monitor,
-            record_scores=record_scores,
-        )
-        history: dict[str, list[float]] = {"train": [1.0], "eval": [0.5]}
-        for name in ("accuracy_macro", "accuracy_micro", "f1_macro", "f1_micro"):
-            history[f"{name}_train"] = [0.0]
-            history[f"{name}_eval"] = [0.0]
-        return history
-
-    monkeypatch.setattr(CNN, "fit_from_dataset", fake)
-    _stage("05_train.py")["run"](
-        data_path,
-        pixels_path,
-        tmp_path / "split.json",
-        params_path,
-        tmp_path / "derma_cnn.pt",
-        epochs=4,
-        patience=EARLY_STOPPING_PATIENCE,
-        plot_path=tmp_path / "loss.png",
-        accuracy_path=tmp_path / "accuracy.png",
-        f1_path=tmp_path / "f1.png",
+    split_path = tmp_path / "split.json"
+    _stage("03_split.py")["run"](data_path, split_path)
+    model_path = _stage("05_train.py")["run"](
+        data_path, split_path, tmp_path / "derma_most_frequent.joblib"
     )
-    assert seen == {
-        "epochs": 4,
-        "patience": EARLY_STOPPING_PATIENCE,
-        "monitor": "loss",
-        "record_scores": True,
-    }
+    bundle = MostFrequent.load(model_path)
+    model = bundle["model"]
+    assert bundle["columns"] == list(ModelingContract.load(MODELING_CONTRACT_PATH).features)
+    assert bundle["hparams"] == {"strategy": "most_frequent", "n_classes": 7}
+    assert model.majority == 5
+    proba = model.predict_proba(np.zeros((3, 3, 128, 128), dtype=np.float32))
+    assert proba.shape == (3, 7)
+    assert np.array_equal(proba, np.tile(np.eye(7)[5], (3, 1)))
+    assert model.predict(np.zeros((2, 1))).tolist() == [5, 5]
+
+
+def test_most_frequent_keeps_columns_for_classes_absent_from_train():
+    model = MostFrequent(7).fit(np.array([2, 2, 4]))
+    proba = model.predict_proba(np.zeros((1, 1)))
+    assert proba.tolist() == [[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]]
+    with pytest.raises(ValueError):
+        MostFrequent(7).fit(np.array([7]))
+    with pytest.raises(ValueError):
+        MostFrequent(7).fit(np.array([], dtype=np.int64))
 
 
 def test_package_files_resolve_beside_the_module():

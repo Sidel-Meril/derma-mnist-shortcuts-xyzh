@@ -46,7 +46,6 @@ _OUTPUT_DIRS = (
     "data",
     "models/checkpoints",
     "reports/plots",
-    "reports/benchmark",
     "wandb",
 )
 
@@ -88,7 +87,7 @@ environment when it exists. The cell prints the names that were set.
 
 ## Pipeline
 
-`%%writefile` cells recreate the stage scripts, contracts, `src/generator`,
+`%%writefile` cells recreate the stage scripts, contracts,
 `dvc.yaml`, `dvc.lock`, `pyproject.toml`, `uv.lock`, and the DVC config.
 Stage `get_data` downloads DermaMNIST. Later stages write `data/`,
 `models/checkpoints/`, and `reports/`.
@@ -250,6 +249,7 @@ for name in ("dvc.yaml", "dvc.lock"):
     path.write_text(text, encoding="utf-8")
 
 !python -m dvc repro --force
+!python -m derma_mnist.tracking
 """
 
 _FILES_INTRO = (

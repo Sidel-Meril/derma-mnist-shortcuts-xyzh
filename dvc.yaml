@@ -45,48 +45,12 @@ stages:
     outs:
       - data/split.json
 
-  tune:
-    cmd: >
-      uv run python src/derma_mnist/04_tune.py
-      --data data/images.parquet
-      --pixels data/pixels.npy
-      --split data/split.json
-      --out reports/best_params.json
-      --storage reports/derma_cnn.db
-      --history reports/plots/optimization_history.html
-      --importances reports/plots/param_importances.html
-      --parallel reports/plots/parallel_coordinate.html
-      --slice reports/plots/parameter_slice.html
-    deps:
-      - src/derma_mnist/04_tune.py
-      - src/derma_mnist/tracking.py
-      - src/derma_mnist/model.py
-      - src/derma_mnist/model_contract.py
-      - src/derma_mnist/model_contract.yaml
-      - data/images.parquet
-      - data/pixels.npy
-      - data/split.json
-    outs:
-      - reports/best_params.json:
-            cache: false
-      - reports/derma_cnn.db:
-          cache: false
-      - reports/plots/optimization_history.html
-      - reports/plots/param_importances.html
-      - reports/plots/parallel_coordinate.html
-      - reports/plots/parameter_slice.html
-
   train:
     cmd: >
       uv run python src/derma_mnist/05_train.py
       --data data/images.parquet
-      --pixels data/pixels.npy
       --split data/split.json
-      --params reports/best_params.json
-      --model models/checkpoints/derma_cnn.pt
-      --plot reports/plots/loss.png
-      --accuracy-plot reports/plots/accuracy.png
-      --f1-plot reports/plots/f1.png
+      --model models/checkpoints/derma_most_frequent.joblib
     deps:
       - src/derma_mnist/05_train.py
       - src/derma_mnist/tracking.py
@@ -94,15 +58,10 @@ stages:
       - src/derma_mnist/model_contract.py
       - src/derma_mnist/model_contract.yaml
       - data/images.parquet
-      - data/pixels.npy
       - data/split.json
-      - reports/best_params.json
     outs:
-      - models/checkpoints/derma_cnn.pt:
+      - models/checkpoints/derma_most_frequent.joblib:
           cache: false
-      - reports/plots/loss.png
-      - reports/plots/accuracy.png
-      - reports/plots/f1.png
 
   eval:
     cmd: >
@@ -110,7 +69,7 @@ stages:
       --data data/images.parquet
       --pixels data/pixels.npy
       --split data/split.json
-      --model models/checkpoints/derma_cnn.pt
+      --model models/checkpoints/derma_most_frequent.joblib
       --train-metrics reports/evaluation_train.json
       --test-metrics reports/evaluation_test.json
       --val-metrics reports/evaluation_val.json
@@ -141,7 +100,7 @@ stages:
       - data/images.parquet
       - data/pixels.npy
       - data/split.json
-      - models/checkpoints/derma_cnn.pt
+      - models/checkpoints/derma_most_frequent.joblib
     outs:
       - reports/plots/confusion_matrix_train.png
       - reports/plots/confusion_matrix_test.png
@@ -165,56 +124,3 @@ stages:
       - reports/per_class_metrics_train.json
       - reports/per_class_metrics_test.json
       - reports/per_class_metrics_val.json
-
-  eval_grad_cam:
-    cmd: >
-      uv run python src/derma_mnist/06_eval_grad_cam.py
-      --data data/images.parquet
-      --pixels data/pixels.npy
-      --split data/split.json
-      --model models/checkpoints/derma_cnn.pt
-      --correct reports/plots/grad_cam_correct.png
-      --incorrect reports/plots/grad_cam_incorrect.png
-    deps:
-      - src/derma_mnist/06_eval_grad_cam.py
-      - src/derma_mnist/tracking.py
-      - src/derma_mnist/model.py
-      - src/derma_mnist/model_contract.py
-      - src/derma_mnist/model_contract.yaml
-      - data/images.parquet
-      - data/pixels.npy
-      - data/split.json
-      - models/checkpoints/derma_cnn.pt
-    outs:
-      - reports/plots/grad_cam_correct.png
-      - reports/plots/grad_cam_incorrect.png
-
-  generate_benchmark:
-    cmd: uv run python scripts/generating_benchmark.py --out data/pull_benchmark/dermamnist
-    deps:
-      - scripts/generating_benchmark.py
-      - src/generator
-      - src/derma_mnist/01_get_data.py
-      - src/derma_mnist/config.py
-
-  benchmark:
-    cmd: >
-      uv run python src/derma_mnist/07_benchmark.py
-      --model models/checkpoints/derma_cnn.pt
-      --benchmark data/pull_benchmark/dermamnist
-      --typical-errors-train reports/plots/benchmark_typical_errors_train.png
-      --typical-errors-test reports/plots/benchmark_typical_errors_test.png
-      --flips-report reports/benchmark/flips_report.json
-    deps:
-      - src/derma_mnist/07_benchmark.py
-      - src/derma_mnist/tracking.py
-      - src/derma_mnist/model.py
-      - src/derma_mnist/model_contract.py
-      - src/derma_mnist/model_contract.yaml
-      - src/derma_mnist/config.py
-      - models/checkpoints/derma_cnn.pt
-      - data/pull_benchmark/dermamnist
-    outs:
-      - reports/plots/benchmark_typical_errors_train.png
-      - reports/plots/benchmark_typical_errors_test.png
-      - reports/benchmark/flips_report.json

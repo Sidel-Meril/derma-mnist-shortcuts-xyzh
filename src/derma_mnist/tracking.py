@@ -1,8 +1,10 @@
 """Weights & Biases tracking shared by tune, train, and eval.
 
 One ``dvc repro`` is one run. Each stage is its own process, so the first stage
-starts the run and the later stages resume it. The id is kept in ``wandb/``
-next to the process that launched ``dvc repro``.
+starts the run and the later stages resume it. The id, name, and URL are kept
+in ``wandb/dvc_repro.json`` next to the process that launched ``dvc repro``.
+Each stage prints the run name and URL when it starts, and
+``python -m derma_mnist.tracking`` prints them after the repro.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ def run_config(
 ) -> dict[str, object]:
     """Run metadata: architecture, dataset, and the numeric hyperparameters."""
     config: dict[str, object] = {
-        "architecture": "CNN",
+        "architecture": "DummyClassifier(most_frequent)",
         "dataset": "DermaMNIST",
     }
     if hparams is not None:
@@ -104,11 +106,37 @@ def _write_state(
     run_id: str,
     stages: list[str],
     charts: dict[str, str] | None = None,
+    *,
+    name: str | None = None,
+    url: str | None = None,
 ) -> None:
     path = _state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"key": key, "run_id": run_id, "stages": stages, "charts": charts or {}}
+    payload = {
+        "key": key,
+        "run_id": run_id,
+        "name": name,
+        "url": url,
+        "stages": stages,
+        "charts": charts or {},
+    }
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _optional_str(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def run_link() -> tuple[str | None, str | None]:
+    """Name and URL of the latest ``dvc repro`` run, from ``wandb/dvc_repro.json``."""
+    state = _read_state()
+    if state is None:
+        return None, None
+    return _optional_str(state.get("name")), _optional_str(state.get("url"))
+
+
+def _describe(name: str | None, url: str | None) -> str:
+    return f"wandb run: {name or '(unnamed)'} {url or '(no url: offline or disabled)'}"
 
 
 def start(job: str, config: Mapping[str, object]) -> wandb.Run:
@@ -141,9 +169,12 @@ def start(job: str, config: Mapping[str, object]) -> wandb.Run:
     if job not in stages:
         stages.append(job)
     charts = _chart_paths(state) if resumed else {}
+    name = _optional_str(getattr(run, "name", None))
+    url = _optional_str(getattr(run, "url", None))
     if isinstance(run.id, str) and run.id:
-        _write_state(key, run.id, stages, charts)
+        _write_state(key, run.id, stages, charts, name=name, url=url)
     run.config.update({"stages": stages}, allow_val_change=True)
+    print(_describe(name, url), flush=True)
     return run
 
 
@@ -205,7 +236,14 @@ def log_charts(run: wandb.Run, charts: Mapping[str, Path]) -> None:
     ):
         stages_raw = state.get("stages")
         stages = [str(item) for item in stages_raw] if isinstance(stages_raw, list) else []
-        _write_state(state["key"], state["run_id"], stages, saved)
+        _write_state(
+            state["key"],
+            state["run_id"],
+            stages,
+            saved,
+            name=_optional_str(state.get("name")),
+            url=_optional_str(state.get("url")),
+        )
     payload: dict[str, wandb.Image | wandb.Html] = {}
     for name, raw in saved.items():
         path = Path(raw)
@@ -222,3 +260,17 @@ def log_charts(run: wandb.Run, charts: Mapping[str, Path]) -> None:
 
 def finish(run: wandb.Run) -> None:
     run.finish()
+
+
+def main() -> int:
+    """Print the latest ``dvc repro`` run name and URL. Exit 1 when none is stored."""
+    name, url = run_link()
+    if name is None and url is None:
+        print(f"no wandb run recorded in {_state_path()}")
+        return 1
+    print(_describe(name, url))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
