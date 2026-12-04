@@ -441,6 +441,39 @@ def _set_train_augment(loader: Iterable[object], enabled: bool) -> None:
         loader.augment = enabled
 
 
+def _refresh_batchnorm(
+    model: nn.Module,
+    loader: Iterable[tuple[torch.Tensor, torch.Tensor]],
+    device: torch.device,
+) -> None:
+    """Replace BatchNorm running stats with the stored train rows.
+
+    Weight updates record those stats on augmented batches. Eval mode then
+    applies them to the stored pixels. One mismatched epoch pushes the logits
+    far enough that focal loss spikes while the predicted class barely changes.
+    The pass does not change weights. A network without BatchNorm returns
+    immediately.
+    """
+    layers = [
+        module
+        for module in model.modules()
+        if isinstance(module, nn.modules.batchnorm._BatchNorm)
+    ]
+    if not layers:
+        return
+    momenta = [layer.momentum for layer in layers]
+    model.eval()
+    for layer in layers:
+        layer.reset_running_stats()
+        layer.momentum = None
+        layer.train()
+    with torch.no_grad(), _autocast(device):
+        for batch_x, _batch_y in loader:
+            model(batch_x.to(device))
+    for layer, momentum in zip(layers, momenta, strict=True):
+        layer.momentum = momentum
+
+
 def _image_side(in_features: int, channels: int = 3) -> int:
     """Side length of a square ``channels``-channel image with ``in_features`` pixels."""
     if channels < 1 or in_features % channels != 0:
@@ -628,6 +661,8 @@ class CNN(nn.Module):
         stopping epoch. With ``record_scores``, macro and micro accuracy and F1
         are scored in eval mode on both loaders. That score uses the stored
         train pixels; augmentation stays on only while weights update.
+        BatchNorm running stats are replaced from those same stored rows
+        before the eval score, so the checkpoint keeps that pass.
 
         ``on_epoch`` is called after each epoch with the zero-based epoch and
         the eval scores, including ``loss`` and ``inv_weight_f1``. An exception
@@ -688,6 +723,7 @@ class CNN(nn.Module):
                 seen += len(batch_y)
             history["train"].append(float(total) / seen)
             _set_train_augment(train_loader, False)
+            _refresh_batchnorm(self, train_loader, device)
             if record_scores:
                 train_scores = _classify(self, train_loader, criterion, device)
                 for name in _RECORDED_SCORES:
