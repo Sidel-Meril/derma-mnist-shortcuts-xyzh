@@ -222,9 +222,9 @@ def test_cnn_builds_loaders(tmp_path: Path):
     assert saved["val_idx"] == []
     assert "train_loader" not in split
     assert tuple(test_x.shape[1:]) == (3, 128, 128)
-    assert len(test_loader.dataset) == len(test_rows)
-    assert np.allclose(test_x.numpy(), pixels[test_rows[:taken]])
-    assert np.array_equal(test_y.numpy(), labels[test_rows[:taken]])
+    assert test_loader.rows == len(test_rows)
+    assert np.allclose(test_x.cpu().numpy(), pixels[test_rows[:taken]])
+    assert np.array_equal(test_y.cpu().numpy(), labels[test_rows[:taken]])
 
 
 def test_train_loader_augments_pixels_and_eval_loader_does_not():
@@ -241,18 +241,18 @@ def test_train_loader_augments_pixels_and_eval_loader_does_not():
     )
     eval_x, eval_y = next(iter(eval_loader))
     train_x, train_y = next(iter(train_loader))
-    ordered = features[train_y.numpy()]
+    ordered = features[train_y.cpu().numpy()]
     assert tuple(eval_x.shape) == (4, 3, 128, 128)
     assert tuple(train_x.shape) == (4, 3, 128, 128)
-    assert np.allclose(eval_x.numpy(), features)
-    assert np.array_equal(eval_y.numpy(), labels)
+    assert np.allclose(eval_x.cpu().numpy(), features)
+    assert np.array_equal(eval_y.cpu().numpy(), labels)
     assert torch.isfinite(train_x).all()
     assert float(train_x.min()) >= -1.0
     assert float(train_x.max()) <= 1.0
-    assert not np.allclose(train_x.numpy(), ordered)
-    train_loader.dataset.augment = False
+    assert not np.allclose(train_x.cpu().numpy(), ordered)
+    train_loader.augment = False
     clean_x, clean_y = next(iter(train_loader))
-    assert np.allclose(clean_x.numpy(), features[clean_y.numpy()])
+    assert np.allclose(clean_x.cpu().numpy(), features[clean_y.cpu().numpy()])
 
 
 def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.MonkeyPatch):
@@ -276,7 +276,7 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     )
     batch_x, _batch_y = next(iter(eval_loader))
     assert tuple(batch_x.shape) == (4, 3, 128, 128)
-    assert tuple(model(batch_x).shape) == (4, 7)
+    assert tuple(model(batch_x.cpu()).shape) == (4, 7)
     stem = model.backbone.conv1.weight.detach().clone()
     head = model.backbone.fc.weight.detach().clone()
     opened: dict[str, torch.Tensor] = {}
@@ -288,6 +288,9 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
         return real_adam(params, lr=lr, weight_decay=weight_decay)
 
     monkeypatch.setattr(model_lib.torch.optim, "Adam", recording_adam)
+    # float16 loss scaling skips its first overflowing steps; this checks which
+    # weights train, so it runs in float32.
+    monkeypatch.setattr(model_lib, "_amp_dtype", lambda device: None)
     history = model.fit_from_dataset(train_loader, eval_loader, hparams, epochs=1, seed=0)
     assert len(history["train"]) == 1
     assert torch.equal(opened["conv1"], stem)
@@ -887,9 +890,11 @@ class _SuggestTrial:
         self.prune = prune
         self.reported: list[tuple[float, int]] = []
         self.attrs: dict[str, float] = {}
+        self.suggested: list[str] = []
 
     def suggest_int(self, name: str, low: int, high: int) -> int:
-        del name, high
+        del high
+        self.suggested.append(name)
         return low
 
     def suggest_float(
@@ -900,11 +905,12 @@ class _SuggestTrial:
         step: float | None = None,
         log: bool = False,
     ) -> float:
-        del name, high, step, log
+        del high, step, log
+        self.suggested.append(name)
         return low
 
     def suggest_categorical(self, name: str, choices: list[int]) -> int:
-        del name
+        self.suggested.append(name)
         return choices[0]
 
     def report(self, value: float, step: int) -> None:
@@ -962,6 +968,7 @@ def test_tune_fold_stops_on_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         record_scores=False,
         patience=None,
         monitor="loss",
+        on_epoch=None,
     ):
         seen.update(
             epochs=epochs,
@@ -1010,6 +1017,7 @@ def test_tune_prunes_on_running_inv_weight_f1(tmp_path: Path, monkeypatch: pytes
         record_scores=False,
         patience=None,
         monitor="loss",
+        on_epoch=None,
     ):
         calls["n"] += 1
         calls["monitor"] = monitor
@@ -1021,9 +1029,49 @@ def test_tune_prunes_on_running_inv_weight_f1(tmp_path: Path, monkeypatch: pytes
     with pytest.raises(TrialPruned):
         objective(trial)
     assert calls == {"n": 1, "monitor": "loss"}
-    assert trial.reported[0][1] == 0
+    assert trial.reported[0][1] == 4
     assert 0.0 <= trial.reported[0][0] <= 1.0
     assert "val_inv_weight_f1" not in trial.attrs
+
+
+def test_tune_prunes_inside_a_fold_on_epoch_inv_weight_f1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    calls = {"n": 0, "epochs": 0}
+    seen: dict[str, object] = {}
+
+    def fake(
+        self,
+        train_loader,
+        eval_loader,
+        hparams,
+        *,
+        epochs,
+        seed,
+        record_scores=False,
+        patience=None,
+        monitor="loss",
+        on_epoch=None,
+    ):
+        calls["n"] += 1
+        seen["hparams"] = dict(hparams)
+        assert on_epoch is not None
+        for epoch in range(epochs):
+            calls["epochs"] += 1
+            on_epoch(epoch, {"loss": 1.0, "inv_weight_f1": 0.25})
+        return {"train": [0.0], "eval": [0.0]}
+
+    monkeypatch.setattr(CNN, "fit_from_dataset", fake)
+    objective = _tune_objective(tmp_path, monkeypatch)
+    trial = _SuggestTrial(prune=True)
+    with pytest.raises(TrialPruned):
+        objective(trial)
+    assert calls == {"n": 1, "epochs": 1}
+    assert trial.reported == [(0.25, 0)]
+    assert sorted(trial.suggested) == ["batch_size", "lr", "weight_decay"]
+    hparams = seen["hparams"]
+    assert isinstance(hparams, dict)
+    assert {"n_hidden", "hidden_dim", "dropout"} <= set(hparams)
 
 
 class _IdleNet:
@@ -1034,6 +1082,13 @@ class _IdleNet:
     def fit_from_dataset(self, *args: object, **kwargs: object) -> dict[str, list[float]]:
         del args, kwargs
         return {"train": [0.0], "eval": [0.0]}
+
+    def to(self, *args: object, **kwargs: object) -> _IdleNet:
+        del args, kwargs
+        return self
+
+    def cpu(self) -> _IdleNet:
+        return self
 
     def predict_proba(self, pixels: np.ndarray, batch_size: int) -> np.ndarray:
         del batch_size
@@ -1104,6 +1159,7 @@ def test_train_monitors_test_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         record_scores=False,
         patience=None,
         monitor="loss",
+        on_epoch=None,
     ):
         seen.update(
             epochs=epochs,
