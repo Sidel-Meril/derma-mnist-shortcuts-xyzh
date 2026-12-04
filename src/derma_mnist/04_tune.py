@@ -150,7 +150,7 @@ def run(
     )
     remaining = n_trials - sum(trial.state == TrialState.COMPLETE for trial in study.trials)
     if remaining > 0:
-        study.optimize(objective, n_trials=remaining, n_jobs=1)
+        study.optimize(objective, n_trials=remaining, n_jobs=1, gc_after_trial=True)
     if study.best_value is None:
         raise RuntimeError("optuna finished without a completed trial")
     params = dict(study.best_params)
@@ -219,17 +219,57 @@ def _cross_val_inv_weight_f1(
     trial: optuna.Trial | None = None,
 ) -> float:
     scores: list[float] = []
-    for fold_number, (fit_x, fit_y, val_x, val_y) in enumerate(folds):
-        model = CNN.from_hparams(chosen)
-        seed = RANDOM_SEED + trial_number * n_splits + fold_number
-        train_loader, val_loader = model.data_loaders(
-            fit_x,
-            fit_y,
-            val_x,
-            val_y,
-            batch_size=int(chosen["batch_size"]),
-            seed=seed,
+    for fold_number, fold in enumerate(folds):
+        fold_score = _fold_inv_weight_f1(
+            fold,
+            chosen,
+            epochs=epochs,
+            patience=patience,
+            seed=RANDOM_SEED + trial_number * n_splits + fold_number,
+            on_epoch=(
+                _epoch_reporter(trial, scores, fold_number, epochs) if trial is not None else None
+            ),
         )
+        if fold_score is None:
+            # A fresh exception: its traceback does not reach the fit's frames.
+            raise TrialPruned()
+        scores.append(fold_score)
+        if trial is not None:
+            trial.report(float(np.mean(scores)), _step(fold_number, epochs, epochs))
+            if trial.should_prune():
+                raise TrialPruned()
+    return float(np.mean(scores))
+
+
+def _fold_inv_weight_f1(
+    fold: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    chosen: dict[str, float | int],
+    *,
+    epochs: int,
+    patience: int,
+    seed: int,
+    on_epoch: Callable[[int, dict[str, float | None]], None] | None,
+) -> float | None:
+    """Fit one fold and score it. ``None`` means ``on_epoch`` pruned the trial.
+
+    ``TrialPruned`` is caught here and not passed on. Its traceback holds the
+    fit's frames, so the model, both device-resident batch sets, and the best
+    weight snapshot. Optuna keeps the exception it catches in a frame that the
+    traceback also reaches, and that cycle would keep a pruned fold's GPU and
+    host memory until a full garbage collection. The fit's memory is released
+    when this function returns.
+    """
+    fit_x, fit_y, val_x, val_y = fold
+    model = CNN.from_hparams(chosen)
+    train_loader, val_loader = model.data_loaders(
+        fit_x,
+        fit_y,
+        val_x,
+        val_y,
+        batch_size=int(chosen["batch_size"]),
+        seed=seed,
+    )
+    try:
         model.fit_from_dataset(
             train_loader,
             val_loader,
@@ -238,24 +278,20 @@ def _cross_val_inv_weight_f1(
             seed=seed,
             patience=patience,
             monitor="loss",
-            on_epoch=(
-                _epoch_reporter(trial, scores, fold_number, epochs) if trial is not None else None
-            ),
+            on_epoch=on_epoch,
         )
+    except TrialPruned:
+        return None
+    finally:
         del train_loader, val_loader
-        model.to(training_device())
-        proba = model.predict_proba(val_x, int(chosen["batch_size"]))
-        model.cpu()
-        scored = classification_scores(val_y, proba.argmax(axis=1))
-        fold_score = scored["inv_weight_f1"]
-        if fold_score is None:
-            raise ValueError("inv_weight_f1 is missing")
-        scores.append(fold_score)
-        if trial is not None:
-            trial.report(float(np.mean(scores)), _step(fold_number, epochs, epochs))
-            if trial.should_prune():
-                raise TrialPruned()
-    return float(np.mean(scores))
+    model.to(training_device())
+    proba = model.predict_proba(val_x, int(chosen["batch_size"]))
+    model.cpu()
+    scored = classification_scores(val_y, proba.argmax(axis=1))
+    fold_score = scored["inv_weight_f1"]
+    if fold_score is None:
+        raise ValueError("inv_weight_f1 is missing")
+    return float(fold_score)
 
 
 def _step(fold_number: int, epoch: int, epochs: int) -> int:
