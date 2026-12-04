@@ -299,6 +299,32 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     assert not torch.equal(model.backbone.fc.weight.detach().cpu(), opened["fc"])
 
 
+def test_fit_scores_eval_with_clean_batchnorm_stats():
+    hparams = {**_tiny_hparams(), "in_features": 49152, "n_classes": 7}
+    model = ResNet18.from_hparams(hparams)
+    features = np.zeros((8, 3, 128, 128), dtype=np.float32)
+    labels = np.array([0, 1, 2, 3, 4, 5, 6, 0], dtype=np.int64)
+    train_loader, eval_loader = model.data_loaders(
+        features,
+        labels,
+        features,
+        labels,
+        batch_size=4,
+        seed=0,
+    )
+    history = model.fit_from_dataset(
+        train_loader,
+        eval_loader,
+        hparams,
+        epochs=1,
+        seed=0,
+    )
+    assert len(history["eval"]) == 1
+    assert history["eval"][0] < float("inf")
+    stats = model.backbone.bn1.running_var.detach().cpu()
+    assert torch.all(stats.abs() < 1e-5)
+
+
 def test_holdout_roundtrip(tmp_path: Path):
     raw_path, images_path = _write_raw(tmp_path, _sample())
     data_path = tmp_path / "images.parquet"
