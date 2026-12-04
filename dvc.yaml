@@ -197,8 +197,6 @@ stages:
       - src/generator
       - src/derma_mnist/01_get_data.py
       - src/derma_mnist/config.py
-    # outs:
-      # - data/pull_benchmark/dermamnist
 
   benchmark:
     cmd: >

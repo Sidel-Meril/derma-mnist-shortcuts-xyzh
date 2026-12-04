@@ -17,7 +17,7 @@ from generator import NAMES
 
 SIDES = ("test",)
 SEVERITIES = (1, 2, 3) #4, 5
-_EXAMPLES = 5
+_EXAMPLES = 3
 
 
 def apply(
