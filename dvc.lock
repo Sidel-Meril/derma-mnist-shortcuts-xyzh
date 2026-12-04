@@ -34,8 +34,8 @@ stages:
       size: 9194
     - path: src/derma_mnist/data_contract.yaml
       hash: md5
-      md5: a3ee6daff682c02952ed78cdf1bac2f9
-      size: 853
+      md5: b728d408555cf80fb87beed768ce206f
+      size: 814
     - path: src/derma_mnist/model_contract.py
       hash: md5
       md5: 1409340f885401c00f0e3bcff5ccfd4f
@@ -59,8 +59,8 @@ stages:
     deps:
     - path: data/images.parquet
       hash: md5
-      md5: 355dd4fc93b7d3fac3c3037fa4dad233
-      size: 174534
+      md5: e9004c5428715f3300aab999fddbe5d3
+      size: 126432
     - path: src/derma_mnist/03_split.py
       hash: md5
       md5: e890775874c4909307255c2925929a72
@@ -76,7 +76,7 @@ stages:
     outs:
     - path: data/split.json
       hash: md5
-      md5: 8fb78832eecab05f60b8774e6141f4d0
+      md5: 25009d160b34d04933e0122c8a6e0425
       size: 59037
   tune:
     cmd: "uv run python src/derma_mnist/04_tune.py --data data/images.parquet --pixels
