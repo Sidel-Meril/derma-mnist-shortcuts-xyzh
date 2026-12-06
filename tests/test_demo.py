@@ -15,7 +15,7 @@ import pytest
 import torch
 from optuna.exceptions import TrialPruned
 from torch.utils.data import DataLoader, WeightedRandomSampler
-from torchvision.models import resnet18
+from torchvision.models import convnext_tiny
 
 import derma_mnist.model as model_lib
 from derma_mnist.config import (
@@ -27,7 +27,7 @@ from derma_mnist.config import (
     project_root,
 )
 from derma_mnist.data_contract import DataContract
-from derma_mnist.model import CNN, ResNet18
+from derma_mnist.model import CNN, ConvNeXtTiny
 from derma_mnist.model_contract import ModelingContract
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -273,14 +273,14 @@ def test_train_loader_weights_are_inverse_sqrt_class_counts():
     assert not isinstance(eval_loader.sampler, WeightedRandomSampler)
 
 
-def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.MonkeyPatch):
+def test_convnext_tiny_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.MonkeyPatch):
     hparams = {**_tiny_hparams(), "in_features": 49152, "n_classes": 7}
-    model = ResNet18.from_hparams(hparams)
-    fresh = resnet18(weights=None)
+    model = ConvNeXtTiny.from_hparams(hparams)
+    fresh = convnext_tiny(weights=None)
     assert isinstance(model, CNN)
-    assert model.backbone.fc.out_features == 7
-    assert model.backbone.fc.in_features == fresh.fc.in_features
-    assert not torch.equal(model.backbone.conv1.weight, fresh.conv1.weight)
+    assert model.backbone.classifier[2].out_features == 7
+    assert model.backbone.classifier[2].in_features == fresh.classifier[2].in_features
+    assert not torch.equal(model.backbone.features[0][0].weight, fresh.features[0][0].weight)
     assert all(param.requires_grad for param in model.parameters())
     # 5 rows / batch 4 leaves a size-1 train batch; drop_last keeps BatchNorm safe.
     features = np.linspace(-1.0, 1.0, num=5 * 3 * 128 * 128, dtype=np.float32).reshape(
@@ -300,14 +300,14 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     batch_x, _batch_y = next(iter(eval_loader))
     assert tuple(batch_x.shape) == (4, 3, 128, 128)
     assert tuple(model(batch_x).shape) == (4, 7)
-    stem = model.backbone.conv1.weight.detach().clone()
-    head = model.backbone.fc.weight.detach().clone()
+    stem = model.backbone.features[0][0].weight.detach().clone()
+    head = model.backbone.classifier[2].weight.detach().clone()
     opened: dict[str, torch.Tensor] = {}
     real_adamw = model_lib.torch.optim.AdamW
 
     def recording_adamw(params, lr: float, weight_decay: float):
-        opened["conv1"] = model.backbone.conv1.weight.detach().cpu().clone()
-        opened["fc"] = model.backbone.fc.weight.detach().cpu().clone()
+        opened["conv1"] = model.backbone.features[0][0].weight.detach().cpu().clone()
+        opened["fc"] = model.backbone.classifier[2].weight.detach().cpu().clone()
         return real_adamw(params, lr=lr, weight_decay=weight_decay)
 
     monkeypatch.setattr(model_lib.torch.optim, "AdamW", recording_adamw)
@@ -315,8 +315,8 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     assert len(history["train"]) == 1
     assert torch.equal(opened["conv1"], stem)
     assert not torch.equal(opened["fc"], head)
-    assert not torch.equal(model.backbone.conv1.weight.detach().cpu(), opened["conv1"])
-    assert not torch.equal(model.backbone.fc.weight.detach().cpu(), opened["fc"])
+    assert not torch.equal(model.backbone.features[0][0].weight.detach().cpu(), opened["conv1"])
+    assert not torch.equal(model.backbone.classifier[2].weight.detach().cpu(), opened["fc"])
 
 
 def test_holdout_roundtrip(tmp_path: Path):
@@ -750,8 +750,8 @@ def test_grad_cam_panels(tmp_path: Path):
     assert correct.shape[0] > incorrect.shape[0]
 
 
-def test_grad_cam_resnet_heatmap_is_spatial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(model_lib, "resnet18", lambda **_kwargs: resnet18(weights=None))
+def test_grad_cam_convnext_heatmap_is_spatial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(model_lib, "convnext_tiny", lambda **_kwargs: convnext_tiny(weights=None))
     contract = ModelingContract.load(MODELING_CONTRACT_PATH)
     names = next(column.categories for column in contract.columns if column.name == "label_name")
     assert names is not None
@@ -764,7 +764,7 @@ def test_grad_cam_resnet_heatmap_is_spatial(tmp_path: Path, monkeypatch: pytest.
         disk = (yy - center_y) ** 2 + (xx - center_x) ** 2 < 36
         pixels[row, :, disk] = 1.0
         pixels[row, :, side // 2 :, side // 2 :] = -0.4
-    model = ResNet18(n_hidden=1, hidden_dim=4, dropout=0.0, in_features=49152, n_classes=7)
+    model = ConvNeXtTiny(n_hidden=1, hidden_dim=4, dropout=0.0, in_features=49152, n_classes=7)
     model.eval()
     with torch.no_grad():
         predicted = model(torch.from_numpy(pixels)).argmax(dim=1).numpy()
@@ -1159,7 +1159,7 @@ class _IdleNet:
 def test_tune_resume_matches_uninterrupted_suggestions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(ResNet18, "from_hparams", staticmethod(lambda hparams: _IdleNet()))
+    monkeypatch.setattr(ConvNeXtTiny, "from_hparams", staticmethod(lambda hparams: _IdleNet()))
     raw_path, images_path = _write_raw(tmp_path, _sample())
     data_path = tmp_path / "images.parquet"
     pixels_path = tmp_path / "pixels.npy"

@@ -139,6 +139,10 @@ def _conv_layer(model: CNN) -> torch.nn.Module:
     layer3 = getattr(backbone, "layer3", None)
     if layer3 is not None:
         return layer3
+    features = getattr(backbone, "features", None)
+    if features is not None:
+        # ConvNeXt-Tiny: the last stage is 4x4 at 128 px.
+        return features[-1]
     hidden = getattr(model, "hidden", None)
     if hidden is None or len(hidden) == 0:
         raise TypeError("Grad-CAM needs a convolutional layer")

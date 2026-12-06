@@ -1,4 +1,4 @@
-"""Stage 05: fit the tuned ResNet-18 on the train split.
+"""Stage 05: fit the tuned ConvNeXt-Tiny on the train split.
 
 Weights are updated on the train split only. Training stops early when the
 test cross-entropy has not improved for ``patience`` epochs, and the checkpoint
@@ -24,7 +24,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 
 from derma_mnist.config import EARLY_STOPPING_PATIENCE, MODELING_CONTRACT_PATH, RANDOM_SEED
-from derma_mnist.model import ResNet18, training_device
+from derma_mnist.model import ConvNeXtTiny, training_device
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, log_history, run_config, start
 
@@ -92,7 +92,7 @@ def run(
     labels = batch[contract.target].detach().cpu().numpy()
     train_idx = split["train_idx"]
     test_idx = split["test_idx"]
-    model = ResNet18.from_hparams(hparams)
+    model = ConvNeXtTiny.from_hparams(hparams)
     train_loader, test_loader = model.data_loaders(
         contract.feature_matrix(pixels, train_idx),
         labels[train_idx],
@@ -121,7 +121,7 @@ def run(
     )
     with start(
         "train",
-        run_config(hparams, architecture="ResNet18", epochs=epochs, patience=patience),
+        run_config(hparams, architecture="ConvNeXt-Tiny", epochs=epochs, patience=patience),
     ) as tracked:
         log_history(tracked, history)
         log_charts(

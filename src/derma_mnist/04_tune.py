@@ -1,11 +1,11 @@
-"""Stage 04: Optuna search for the DermaMNIST ResNet-18.
+"""Stage 04: Optuna search for the DermaMNIST ConvNeXt-Tiny.
 
 The study maximizes mean inverse-support-weighted F1 from stratified
 cross-validation on the train and test splits together. The val split is not
 read. Every trial has the same epoch budget. A fold stops early when its eval
 cross-entropy has not improved for ``patience`` epochs, and the trial score
 uses the restored best epoch. Optuna prunes a trial on the running mean of
-fold inverse-support-weighted F1. Each trial fits a pretrained ResNet-18 and
+fold inverse-support-weighted F1. Each trial fits a pretrained ConvNeXt-Tiny and
 its new classification head on the shared loaders. Trial settings are depth,
 width, dropout, and batch size. Learning rate and weight decay stay at the
 configured values. Trials are stored in a local SQLite database and resumed
@@ -57,7 +57,7 @@ from derma_mnist.config import (
     RANDOM_SEED,
     WEIGHT_DECAY,
 )
-from derma_mnist.model import ResNet18, classification_scores, training_device
+from derma_mnist.model import ConvNeXtTiny, classification_scores, training_device
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, log_metrics, run_config, start
 
@@ -186,7 +186,7 @@ def run(
         chosen["n_classes"] = n_classes
         scores: list[float] = []
         for fold_number, (fit_x, fit_y, val_x, val_y) in enumerate(folds):
-            model = ResNet18.from_hparams(chosen)
+            model = ConvNeXtTiny.from_hparams(chosen)
             seed = RANDOM_SEED + trial.number * n_splits + fold_number
             train_loader, val_loader = model.data_loaders(
                 fit_x,
@@ -228,7 +228,7 @@ def run(
     )
     _require_recipe(study)
     study.sampler = _sampler(study.trials)
-    remaining = n_trials - sum(trial.state == TrialState.COMPLETE for trial in study.trials)
+    remaining = n_trials - sum(trial.state in (TrialState.COMPLETE, TrialState.PRUNED) for trial in study.trials)
     if remaining > 0:
         study.optimize(objective, n_trials=remaining, n_jobs=1)
     if study.best_value is None:
@@ -264,6 +264,7 @@ def run(
         "tune",
         run_config(
             params,
+            architecture="ConvNeXt-Tiny",
             epochs=epochs,
             n_trials=n_trials,
             n_splits=n_splits,
@@ -339,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--importances", type=Path, required=True)
     parser.add_argument("--parallel", type=Path, required=True)
     parser.add_argument("--slice", type=Path, required=True)
-    parser.add_argument("--n-trials", type=int, default=50)
+    parser.add_argument("--n-trials", type=int, default=15)
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--patience", type=int, default=EARLY_STOPPING_PATIENCE)
     parser.add_argument("--n-splits", type=int, default=5)

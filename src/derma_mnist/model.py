@@ -9,7 +9,7 @@ is cross-entropy with label smoothing, and the optimizer is AdamW. The train
 loader draws each row with weight 1/sqrt(n_c). The eval loader keeps the
 stored pixels.
 
-``ResNet18`` is that same training loop on an ImageNet ResNet-18. Its final
+``ConvNeXtTiny`` is that same training loop on an ImageNet ConvNeXt-Tiny. Its final
 linear layer is a new DermaMNIST head, and the backbone stays trainable.
 
 ``CNN.load`` uses a local checkpoint when one is already on disk. Otherwise the
@@ -31,7 +31,7 @@ from dotenv import load_dotenv
 from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, TensorDataset, WeightedRandomSampler
-from torchvision.models import ResNet18_Weights, resnet18
+from torchvision.models import ConvNeXt_Tiny_Weights, convnext_tiny
 
 from derma_mnist.config import LABEL_SMOOTHING, ROOT
 
@@ -48,6 +48,8 @@ def training_device() -> torch.device:
     """CUDA when a GPU is present, otherwise CPU."""
     if torch.cuda.is_available():
         return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
     return torch.device("cpu")
 
 
@@ -613,12 +615,12 @@ class CNN(nn.Module):
         return {"model": model, "columns": list(blob["columns"]), "hparams": dict(hparams)}
 
 
-class ResNet18(CNN):
-    """ImageNet ResNet-18 with a new head for the DermaMNIST classes.
+class ConvNeXtTiny(CNN):
+    """ImageNet ConvNeXt-Tiny with a new head for the DermaMNIST classes.
 
     The constructor takes the same arguments as ``CNN``, so ``from_hparams``
     and ``load`` keep the checkpoint keys. Depth, width, and dropout stay on
-    that record. The body is ResNet-18. The inherited ``data_loaders`` yield
+    that record. The body is ConvNeXt-Tiny. The inherited ``data_loaders`` yield
     the stored 3x128x128 pixels. The ImageNet classifier is replaced with
     ``n_classes`` logits. A fit reinitializes that head, then AdamW updates the
     backbone and the head together.
@@ -637,8 +639,8 @@ class ResNet18(CNN):
         if n_hidden < 1:
             raise ValueError("n_hidden must be at least 1")
         _image_side(in_features)
-        backbone = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1)
-        backbone.fc = nn.Linear(backbone.fc.in_features, n_classes)
+        backbone = convnext_tiny(weights=ConvNeXt_Tiny_Weights.IMAGENET1K_V1)
+        backbone.classifier[2] = nn.Linear(backbone.classifier[2].in_features, n_classes)
         for param in backbone.parameters():
             param.requires_grad = True
         self.backbone = backbone
@@ -648,29 +650,29 @@ class ResNet18(CNN):
 
     @property
     def logits(self) -> nn.Linear:
-        head = self.backbone.fc
+        head = self.backbone.classifier[2]
         if not isinstance(head, nn.Linear):
-            raise TypeError("ResNet18 head must be a linear layer")
+            raise TypeError("ConvNeXtTiny head must be a linear layer")
         return head
 
     def _reset_parameters(self) -> None:
         """Reinitialize the new head and leave the ImageNet backbone in place."""
-        head = self.backbone.fc
+        head = self.backbone.classifier[2]
         if isinstance(head, nn.Linear):
             head.reset_parameters()
 
 
 def load_checkpoint(path: Path | str | None = None) -> dict[str, object]:
-    """Load a fitted checkpoint as ``ResNet18`` or ``CNN``.
+    """Load a fitted checkpoint as ``ConvNeXtTiny`` or ``CNN``.
 
-    Keys under ``backbone.`` select ``ResNet18``. Any other state dict selects
+    Keys under ``backbone.`` select ``ConvNeXtTiny``. Any other state dict selects
     the vanilla CNN. The returned keys are ``model``, ``columns``, and ``hparams``.
     """
     resolved = ensure_model_file(path)
     blob = torch.load(resolved, map_location="cpu", weights_only=False)
     state = blob.get("state_dict") if isinstance(blob, dict) else None
     if isinstance(state, dict) and any(str(key).startswith("backbone.") for key in state):
-        return ResNet18.load(resolved)
+        return ConvNeXtTiny.load(resolved)
     return CNN.load(resolved)
 
 
