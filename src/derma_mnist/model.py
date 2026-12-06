@@ -48,6 +48,8 @@ def training_device() -> torch.device:
     """CUDA when a GPU is present, otherwise CPU."""
     if torch.cuda.is_available():
         return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
     return torch.device("cpu")
 
 
