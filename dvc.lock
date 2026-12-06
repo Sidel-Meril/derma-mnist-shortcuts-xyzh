@@ -1,17 +1,17 @@
 schema: '2.0'
 stages:
   get_data:
-    cmd: "/usr/bin/python3 src/derma_mnist/01_get_data.py --out data/raw_images.parquet
+    cmd: "uv run python src/derma_mnist/01_get_data.py --out data/raw_images.parquet
       --images data/raw_images.npy\n"
     deps:
     - path: src/derma_mnist/01_get_data.py
       hash: md5
-      md5: 6679f5e5670749433bfabdd1f52e1eae
-      size: 4508
+      md5: f56afe9539d590b553c49939040b1a4a
+      size: 4518
     - path: src/derma_mnist/config.py
       hash: md5
-      md5: 6a8656776f28f8cf45865c82e98a1b7e
-      size: 917
+      md5: 24f65b90eeecd7801f998042fc1dbc6c
+      size: 1940
   engineer:
     cmd: "uv run python src/derma_mnist/02_engineer.py --raw data/raw_images.parquet
       --images data/raw_images.npy --out data/images.parquet --pixels data/pixels.npy\n"
@@ -26,16 +26,16 @@ stages:
       size: 63760
     - path: src/derma_mnist/02_engineer.py
       hash: md5
-      md5: bc4df1a39cb2685c0d32f2f2997c5e9f
-      size: 8488
+      md5: ff523f2e2a8d0c9913639137c6adf590
+      size: 8278
     - path: src/derma_mnist/config.py
       hash: md5
       md5: 24f65b90eeecd7801f998042fc1dbc6c
       size: 1940
     - path: src/derma_mnist/data_contract.py
       hash: md5
-      md5: 1eab181766f90af39eda2eac42c83ec1
-      size: 9194
+      md5: a10bbf882141ff4193adb9a9eb63952b
+      size: 8925
     - path: src/derma_mnist/data_contract.yaml
       hash: md5
       md5: b728d408555cf80fb87beed768ce206f
@@ -83,7 +83,7 @@ stages:
       md5: 8fb78832eecab05f60b8774e6141f4d0
       size: 59037
   tune:
-    cmd: "/usr/bin/python3 src/derma_mnist/04_tune.py --data data/images.parquet --pixels
+    cmd: "uv run python src/derma_mnist/04_tune.py --data data/images.parquet --pixels
       data/pixels.npy --split data/split.json --out reports/best_params.json --storage
       reports/derma_cnn.db --history reports/plots/optimization_history.html --importances
       reports/plots/param_importances.html --parallel reports/plots/parallel_coordinate.html
@@ -91,32 +91,32 @@ stages:
     deps:
     - path: data/images.parquet
       hash: md5
-      md5: 636e7b06c47b8d8bb73a63e1af770a10
-      size: 125872
+      md5: 355dd4fc93b7d3fac3c3037fa4dad233
+      size: 174534
     - path: data/pixels.npy
       hash: md5
-      md5: 426bdf1b3ddde1a39bb4700cba0b9c7c
-      size: 94221248
+      md5: 1ec309b15616dd6f011929d04748873d
+      size: 1969029248
     - path: data/split.json
       hash: md5
-      md5: 25009d160b34d04933e0122c8a6e0425
+      md5: 8fb78832eecab05f60b8774e6141f4d0
       size: 59037
     - path: src/derma_mnist/04_tune.py
       hash: md5
-      md5: 08bc4a06fe309c7259a17379fa85f597
-      size: 11822
+      md5: 4235c3cfe46fead6c8a15651ae12a9dc
+      size: 13755
     - path: src/derma_mnist/model.py
       hash: md5
-      md5: 2dabd4fe917df333c95a616e33d43b3a
-      size: 32368
+      md5: 848541546e84ba1d6758aa79178f959a
+      size: 30762
     - path: src/derma_mnist/model_contract.py
       hash: md5
       md5: 1409340f885401c00f0e3bcff5ccfd4f
       size: 10362
     - path: src/derma_mnist/model_contract.yaml
       hash: md5
-      md5: 6cc1037a1226f1eb1ef37ec15120697a
-      size: 1114
+      md5: 6739acb78a4c7619ba3e0a43add1663a
+      size: 1528
     - path: src/derma_mnist/tracking.py
       hash: md5
       md5: a94df91d41c92fa7d74ccc08745cbcbb
@@ -124,24 +124,24 @@ stages:
     outs:
     - path: reports/best_params.json
       hash: md5
-      md5: 1b015de97ff83aea2d7c56f699d2a196
-      size: 336
+      md5: 98ce9d0a813e319e4deac103ffe142dd
+      size: 304
     - path: reports/plots/optimization_history.html
       hash: md5
-      md5: 09910ff38da8e73d583746698d1fdb24
-      size: 4825148
+      md5: edf218237f6c9a2e5977916a712a9ee5
+      size: 4824041
     - path: reports/plots/parallel_coordinate.html
       hash: md5
-      md5: 43f992af8ab9d4053f009feba28d039d
-      size: 4839521
+      md5: 6c532405f953a8b53f0d7bbc774eb9ed
+      size: 4830147
     - path: reports/plots/param_importances.html
       hash: md5
-      md5: 90f8d0e0334d432b50ff74f086f1acf6
-      size: 4824290
+      md5: b9af26a57dbe1ac4758efd32e9c9a335
+      size: 4824024
     - path: reports/plots/parameter_slice.html
       hash: md5
-      md5: 14c3ce49239698943bd92d0a69dc2164
-      size: 4831816
+      md5: e8282a6eb924ea7e3cb607215a7b2c73
+      size: 4826780
   train:
     cmd: "uv run python src/derma_mnist/05_train.py --data data/images.parquet --pixels
       data/pixels.npy --split data/split.json --params reports/best_params.json --model
@@ -150,36 +150,36 @@ stages:
     deps:
     - path: data/images.parquet
       hash: md5
-      md5: 636e7b06c47b8d8bb73a63e1af770a10
-      size: 125872
+      md5: 355dd4fc93b7d3fac3c3037fa4dad233
+      size: 174534
     - path: data/pixels.npy
       hash: md5
-      md5: 426bdf1b3ddde1a39bb4700cba0b9c7c
-      size: 94221248
+      md5: 1ec309b15616dd6f011929d04748873d
+      size: 1969029248
     - path: data/split.json
       hash: md5
-      md5: 25009d160b34d04933e0122c8a6e0425
+      md5: 8fb78832eecab05f60b8774e6141f4d0
       size: 59037
     - path: reports/best_params.json
       hash: md5
-      md5: a02287bce68d5c27832db617270b0939
-      size: 320
+      md5: 98ce9d0a813e319e4deac103ffe142dd
+      size: 304
     - path: src/derma_mnist/05_train.py
       hash: md5
-      md5: d4af4bff470b81fb681fbbe80bdf7a17
-      size: 5673
+      md5: f99fe716d89c0dfc5b42043d4383e3d0
+      size: 5506
     - path: src/derma_mnist/model.py
       hash: md5
-      md5: 8c30feec0a16409d72b4c439d8fcc9d7
-      size: 31320
+      md5: 848541546e84ba1d6758aa79178f959a
+      size: 30762
     - path: src/derma_mnist/model_contract.py
       hash: md5
       md5: 1409340f885401c00f0e3bcff5ccfd4f
       size: 10362
     - path: src/derma_mnist/model_contract.yaml
       hash: md5
-      md5: 6cc1037a1226f1eb1ef37ec15120697a
-      size: 1114
+      md5: 6739acb78a4c7619ba3e0a43add1663a
+      size: 1528
     - path: src/derma_mnist/tracking.py
       hash: md5
       md5: a94df91d41c92fa7d74ccc08745cbcbb
@@ -187,20 +187,20 @@ stages:
     outs:
     - path: models/checkpoints/derma_cnn.pt
       hash: md5
-      md5: 5bbd9ab7ae2181f9552c2ee0b699ebe5
+      md5: b8679142c106ac981a2519891a39218a
       size: 44800203
     - path: reports/plots/accuracy.png
       hash: md5
-      md5: 7aa3e9b60e035e10f721fa3a5ca62ce5
-      size: 37654
+      md5: 53e49cafc7826e6a69cf49d4b760c03d
+      size: 40983
     - path: reports/plots/f1.png
       hash: md5
-      md5: 2889f671d15a09c020274bc60c9d5faa
-      size: 34743
+      md5: edb344ee4de9f0506bae34418bf0c14b
+      size: 45212
     - path: reports/plots/loss.png
       hash: md5
-      md5: 382bf98a4652a3023715ac11b15ed9ae
-      size: 28274
+      md5: 383b55e709822ddeedcc7ccd1975f6fc
+      size: 31583
   eval:
     cmd: "uv run python src/derma_mnist/06_eval.py --data data/images.parquet --pixels
       data/pixels.npy --split data/split.json --model models/checkpoints/derma_cnn.pt
@@ -221,36 +221,36 @@ stages:
     deps:
     - path: data/images.parquet
       hash: md5
-      md5: 636e7b06c47b8d8bb73a63e1af770a10
-      size: 125872
+      md5: 355dd4fc93b7d3fac3c3037fa4dad233
+      size: 174534
     - path: data/pixels.npy
       hash: md5
-      md5: 426bdf1b3ddde1a39bb4700cba0b9c7c
-      size: 94221248
+      md5: 1ec309b15616dd6f011929d04748873d
+      size: 1969029248
     - path: data/split.json
       hash: md5
-      md5: 25009d160b34d04933e0122c8a6e0425
+      md5: 8fb78832eecab05f60b8774e6141f4d0
       size: 59037
     - path: models/checkpoints/derma_cnn.pt
       hash: md5
-      md5: 5bbd9ab7ae2181f9552c2ee0b699ebe5
+      md5: b8679142c106ac981a2519891a39218a
       size: 44800203
     - path: src/derma_mnist/06_eval.py
       hash: md5
-      md5: 4803e29ad4337201d3c68e668be1a11f
-      size: 30127
+      md5: 7009f86204c9d16af8648d4dd67b8d63
+      size: 29361
     - path: src/derma_mnist/model.py
       hash: md5
-      md5: 8c30feec0a16409d72b4c439d8fcc9d7
-      size: 31320
+      md5: 848541546e84ba1d6758aa79178f959a
+      size: 30762
     - path: src/derma_mnist/model_contract.py
       hash: md5
       md5: 1409340f885401c00f0e3bcff5ccfd4f
       size: 10362
     - path: src/derma_mnist/model_contract.yaml
       hash: md5
-      md5: 6cc1037a1226f1eb1ef37ec15120697a
-      size: 1114
+      md5: 6739acb78a4c7619ba3e0a43add1663a
+      size: 1528
     - path: src/derma_mnist/tracking.py
       hash: md5
       md5: a94df91d41c92fa7d74ccc08745cbcbb
@@ -258,88 +258,88 @@ stages:
     outs:
     - path: reports/evaluation_test.json
       hash: md5
-      md5: 45435e96f0b463c2d6793c439a06fc8e
-      size: 777
+      md5: 778c4f3c50c8f1350b0cda69d2c5f4c2
+      size: 752
     - path: reports/evaluation_train.json
       hash: md5
-      md5: 529a356283fcf47baab3ba47913f8943
-      size: 747
+      md5: 4813fa6ece11a5a0b5c82a421ff0a2a7
+      size: 755
     - path: reports/evaluation_val.json
       hash: md5
-      md5: 26c7f01610365812839b699fa40280ce
-      size: 782
+      md5: b053c7aed54bb46a02b016767636189b
+      size: 752
     - path: reports/per_class_metrics_test.json
       hash: md5
-      md5: 01924736eebeb7fc4002e0e5f88c389c
-      size: 1102
+      md5: d59c8a8a49307a5a03ad45257bb85328
+      size: 996
     - path: reports/per_class_metrics_train.json
       hash: md5
-      md5: 70e82b372f0670a43fc35a2b4095acce
-      size: 857
+      md5: b435d9ca9be5b6f334c91c6759656485
+      size: 904
     - path: reports/per_class_metrics_val.json
       hash: md5
-      md5: 276aa03617fc6ccc31d64b2ac0ffb7ef
-      size: 1103
+      md5: 33f3053094e2cea524a6327dd85db709
+      size: 966
     - path: reports/plots/confusion_matrix_pred_norm_test.png
       hash: md5
-      md5: d9db5bf60971093792ad04f52c8188d5
-      size: 47244
+      md5: 69ce3031434b01cb4e645de378b20fcd
+      size: 41811
     - path: reports/plots/confusion_matrix_pred_norm_train.png
       hash: md5
       md5: bcdb6c2e8c145341c348b0772ba22d64
       size: 34609
     - path: reports/plots/confusion_matrix_pred_norm_val.png
       hash: md5
-      md5: 7a308697fdb6c30d73b0ed15fc9fa4f4
-      size: 45762
+      md5: c10732f9e8fd62cfc180429f40702f03
+      size: 41553
     - path: reports/plots/confusion_matrix_test.png
       hash: md5
-      md5: 691bac629f9484852d2dc54b5302064f
-      size: 32738
+      md5: 62e56fc944500d7cae8b2a2b6a8cd2f9
+      size: 29557
     - path: reports/plots/confusion_matrix_train.png
       hash: md5
-      md5: 8d1cd4c8585e19b7753cab4fe32a9c0f
-      size: 31186
+      md5: 171ddc80a6a21b5615952ad82d466422
+      size: 31345
     - path: reports/plots/confusion_matrix_val.png
       hash: md5
-      md5: 3737263c0f91924f4e01938e3be9b54c
-      size: 30613
+      md5: d8d64c9ab78572884b92b03916f40af5
+      size: 30899
     - path: reports/plots/precision_recall_test.png
       hash: md5
-      md5: b43d00293e2d0eee1cb60a5128b4eb47
-      size: 97076
+      md5: 808a007a45720c49446a9cd99d2c975f
+      size: 79710
     - path: reports/plots/precision_recall_train.png
       hash: md5
-      md5: 6f0853c9c9d99399411af546661856a5
-      size: 28304
+      md5: a373efb90d7de6477fcb89e2be3ed822
+      size: 29612
     - path: reports/plots/precision_recall_val.png
       hash: md5
-      md5: 54e6b349041afff8dd3b9a1fed646de0
-      size: 97721
+      md5: d6bfb548d8c358dbb31f6cc1e3b5983d
+      size: 76463
     - path: reports/plots/roc_curve_test.png
       hash: md5
-      md5: 5efc2ad9a997d0d313ac51ed6515ffad
-      size: 62625
+      md5: 7f4af4483686040d9929d32134d8d10d
+      size: 48192
     - path: reports/plots/roc_curve_train.png
       hash: md5
-      md5: caad5d192b6a3d04ce19cff386c9d6d5
-      size: 38239
+      md5: a25281901015f3a7ed3d171a4a7d7c82
+      size: 38579
     - path: reports/plots/roc_curve_val.png
       hash: md5
-      md5: 36ab28aa5bac825ea5146fa4994b269d
-      size: 58539
+      md5: f8a27a13f0b5768c9a4d5e17ca201ec0
+      size: 46668
     - path: reports/plots/typical_errors_test.png
       hash: md5
-      md5: 4b1933ffcf193e376e949db74c5daeb1
-      size: 87349
+      md5: 035b5f749d1b1de7430daba7047ff770
+      size: 496709
     - path: reports/plots/typical_errors_train.png
       hash: md5
-      md5: dc2dceb087a3e452487ab749a71c3387
-      size: 8197
+      md5: 6b8f540079afc01cc69306906a81422e
+      size: 206689
     - path: reports/plots/typical_errors_val.png
       hash: md5
-      md5: 56f12840d24508429dcc5c65c97289e2
-      size: 85216
+      md5: 26f761f0472f4a00d6742e1e5f568c64
+      size: 499128
   eval_grad_cam:
     cmd: "uv run python src/derma_mnist/06_eval_grad_cam.py --data data/images.parquet
       --pixels data/pixels.npy --split data/split.json --model models/checkpoints/derma_cnn.pt
@@ -347,36 +347,36 @@ stages:
     deps:
     - path: data/images.parquet
       hash: md5
-      md5: ce209a539444dd778255aec1a8846c20
-      size: 173954
+      md5: 355dd4fc93b7d3fac3c3037fa4dad233
+      size: 174534
     - path: data/pixels.npy
       hash: md5
-      md5: 426bdf1b3ddde1a39bb4700cba0b9c7c
-      size: 94221248
+      md5: 1ec309b15616dd6f011929d04748873d
+      size: 1969029248
     - path: data/split.json
       hash: md5
       md5: 8fb78832eecab05f60b8774e6141f4d0
       size: 59037
     - path: models/checkpoints/derma_cnn.pt
       hash: md5
-      md5: 5bbd9ab7ae2181f9552c2ee0b699ebe5
+      md5: b8679142c106ac981a2519891a39218a
       size: 44800203
     - path: src/derma_mnist/06_eval_grad_cam.py
       hash: md5
-      md5: 08623b1b7f7085b605c698ad416bb98c
-      size: 9026
+      md5: 71b4f6eb58b37fb2e998e1646367117b
+      size: 8794
     - path: src/derma_mnist/model.py
       hash: md5
-      md5: 911f634a95f46fd4ecec6453c6a4d35d
-      size: 31505
+      md5: 848541546e84ba1d6758aa79178f959a
+      size: 30762
     - path: src/derma_mnist/model_contract.py
       hash: md5
       md5: 1409340f885401c00f0e3bcff5ccfd4f
       size: 10362
     - path: src/derma_mnist/model_contract.yaml
       hash: md5
-      md5: 363c7508662793c0c3ef4875ebff9147
-      size: 1585
+      md5: 6739acb78a4c7619ba3e0a43add1663a
+      size: 1528
     - path: src/derma_mnist/tracking.py
       hash: md5
       md5: a94df91d41c92fa7d74ccc08745cbcbb
@@ -384,32 +384,32 @@ stages:
     outs:
     - path: reports/plots/grad_cam_correct.png
       hash: md5
-      md5: 464fc79b192d4e6ecf39afc942d9da92
-      size: 87465
+      md5: 7baf4397d88c251a90b65ffc4cf77d08
+      size: 1197698
     - path: reports/plots/grad_cam_incorrect.png
       hash: md5
-      md5: 68e5fbac8586a979cd57fc13b6465738
-      size: 87543
+      md5: 82dd559264a5ffc1cc65c5ec450facb1
+      size: 1132115
   generate_benchmark:
-    cmd: /usr/bin/python3 scripts/generating_benchmark.py --out 
+    cmd: uv run python scripts/generating_benchmark.py --out 
       data/pull_benchmark/dermamnist
     deps:
     - path: scripts/generating_benchmark.py
       hash: md5
-      md5: 214a2e4cdaa1e693f1b11bf03953b010
-      size: 1343
+      md5: 7fd9d04a56bf4c0265f89c9f06abb572
+      size: 1349
     - path: src/derma_mnist/01_get_data.py
       hash: md5
-      md5: 6679f5e5670749433bfabdd1f52e1eae
-      size: 4508
+      md5: f56afe9539d590b553c49939040b1a4a
+      size: 4518
     - path: src/derma_mnist/config.py
       hash: md5
-      md5: 6a8656776f28f8cf45865c82e98a1b7e
-      size: 917
+      md5: 24f65b90eeecd7801f998042fc1dbc6c
+      size: 1940
     - path: src/generator
       hash: md5
-      md5: b8b9addba3b68bdc5893b56b3c8c2a59.dir
-      size: 61213
+      md5: 7857ddefd8f0c8934b3a4e281520d34c.dir
+      size: 62509
       nfiles: 36
   benchmark:
     cmd: "uv run python src/derma_mnist/07_benchmark.py --model models/checkpoints/derma_cnn.pt
@@ -424,28 +424,28 @@ stages:
       nfiles: 0
     - path: models/checkpoints/derma_cnn.pt
       hash: md5
-      md5: 5bbd9ab7ae2181f9552c2ee0b699ebe5
+      md5: b8679142c106ac981a2519891a39218a
       size: 44800203
     - path: src/derma_mnist/07_benchmark.py
       hash: md5
-      md5: fa0137e4871120ee1899d2dcb816d343
-      size: 17186
+      md5: caaed97254b52a10fbe0211d493741f5
+      size: 16735
     - path: src/derma_mnist/config.py
       hash: md5
-      md5: 1394f35cec198472ad21d821933b5a56
-      size: 805
+      md5: 24f65b90eeecd7801f998042fc1dbc6c
+      size: 1940
     - path: src/derma_mnist/model.py
       hash: md5
-      md5: 8c30feec0a16409d72b4c439d8fcc9d7
-      size: 31320
+      md5: 848541546e84ba1d6758aa79178f959a
+      size: 30762
     - path: src/derma_mnist/model_contract.py
       hash: md5
       md5: 1409340f885401c00f0e3bcff5ccfd4f
       size: 10362
     - path: src/derma_mnist/model_contract.yaml
       hash: md5
-      md5: 6cc1037a1226f1eb1ef37ec15120697a
-      size: 1114
+      md5: 6739acb78a4c7619ba3e0a43add1663a
+      size: 1528
     - path: src/derma_mnist/tracking.py
       hash: md5
       md5: a94df91d41c92fa7d74ccc08745cbcbb
@@ -453,12 +453,12 @@ stages:
     outs:
     - path: reports/benchmark/flips_report.json
       hash: md5
-      md5: a5660d941fb737d6839fa78de5ca6a0a
-      size: 2026
+      md5: 4f1c9f028a95e486cc81c04558b9fbd1
+      size: 1934
     - path: reports/plots/benchmark_typical_errors_test.png
       hash: md5
-      md5: e60ebab6cea1bd890670b1a0c5d07d65
-      size: 80938
+      md5: 40d0d794ccacf6e241370fe75900ff43
+      size: 519927
     - path: reports/plots/benchmark_typical_errors_train.png
       hash: md5
       md5: 92b9dc987320f41bdb962b90a7f02d33

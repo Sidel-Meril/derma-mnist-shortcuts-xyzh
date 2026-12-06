@@ -228,7 +228,7 @@ def run(
     )
     _require_recipe(study)
     study.sampler = _sampler(study.trials)
-    remaining = n_trials - sum(trial.state == TrialState.COMPLETE for trial in study.trials)
+    remaining = n_trials - sum(trial.state in (TrialState.COMPLETE, TrialState.PRUNED) for trial in study.trials)
     if remaining > 0:
         study.optimize(objective, n_trials=remaining, n_jobs=1)
     if study.best_value is None:
@@ -339,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--importances", type=Path, required=True)
     parser.add_argument("--parallel", type=Path, required=True)
     parser.add_argument("--slice", type=Path, required=True)
-    parser.add_argument("--n-trials", type=int, default=50)
+    parser.add_argument("--n-trials", type=int, default=15)
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--patience", type=int, default=EARLY_STOPPING_PATIENCE)
     parser.add_argument("--n-splits", type=int, default=5)
