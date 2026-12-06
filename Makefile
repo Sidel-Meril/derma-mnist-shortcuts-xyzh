@@ -1,4 +1,4 @@
-.PHONY: help install pull-data get-data engineer split train eval all lint fmt test dvc-repro dvc-push
+.PHONY: help install pull-data get-data engineer split train eval all lint fmt test dvc-repro dvc-push dvc-pull dashboard-pull dashboard-data dashboard
 
 # DermaMNIST majority-class baseline DAG. Stage 01 loads the Zenodo npz. There is no database.
 # The DVC remote is the local folder dvc-remote/, not a bucket.
@@ -32,7 +32,20 @@ dvc-push:
 
 dvc-pull:
 	uv run --env-file .env dvc pull
-	
+
+# Experiments dashboard: pulls reports/ from every tested-hypothesis branch
+# (dvc get --rev <branch>, the no-checkout equivalent of dvc-pull on that
+# branch) into dashboard/data/<slug>/, folds the experiment-card spreadsheet
+# in alongside it, and serves the result on localhost.
+dashboard-pull:
+	uv run --env-file .env python scripts/pull_dashboard_experiments.py
+
+dashboard-data: dashboard-pull
+	uv run --with openpyxl python scripts/build_dashboard_data.py
+
+dashboard: dashboard-data
+	uv run python -m http.server 8000 --directory dashboard
+
 lint:
 	uv run ruff check src tests
 

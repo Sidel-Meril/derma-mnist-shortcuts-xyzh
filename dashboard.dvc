@@ -1,0 +1,6 @@
+outs:
+- md5: a6bbf464fcbe0a23f09cfc0d6dfca676.dir
+  size: 190902883
+  nfiles: 339
+  hash: md5
+  path: dashboard

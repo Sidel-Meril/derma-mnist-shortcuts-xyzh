@@ -27,3 +27,8 @@ reports/benchmark/*
 !reports/benchmark/.gitkeep
 *colab_notebook_dvc.ipynb
 *colab_notebook_dvc*.ipynb
+
+# dashboard/data is pulled fresh per branch with `make dashboard-pull`
+dashboard/data/
+/dashboard
+/derma_mnist_experiments_dvc_tracking.xlsx

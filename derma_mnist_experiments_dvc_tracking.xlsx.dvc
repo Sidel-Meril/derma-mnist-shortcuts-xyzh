@@ -1,0 +1,5 @@
+outs:
+- md5: 2a98f770d9484166cbcbfe7677afceca
+  size: 33845
+  hash: md5
+  path: derma_mnist_experiments_dvc_tracking.xlsx
