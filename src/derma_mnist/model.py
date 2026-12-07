@@ -4,9 +4,9 @@ The network keeps a 3x128x128 image. Each hidden block is a 3x3 convolution,
 ReLU, dropout, and a 2x2 pool. A final linear layer emits 7 logits. Channel
 width halves at each extra layer, so two layers at width 512 are 3-512-256,
 then a 32x32 map and 7 logits. Optuna chooses depth, width, dropout, learning
-rate, weight decay, and batch size. The loss is cross-entropy and the optimizer
-is Adam. The train loader flips, randomly crops the inner frame, and shifts
-brightness. The eval loader keeps the stored pixels.
+rate, weight decay, and batch size. The loss is label-smoothed cross-entropy
+(0.1) and the optimizer is Adam. Both loaders keep the stored pixels, with no
+train-time augmentation.
 
 ``ResNet18`` is that same training loop on an ImageNet ResNet-18. Its final
 linear layer is a new DermaMNIST head, and the backbone stays trainable.
@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 import os
 import random
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -32,7 +33,7 @@ from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset, TensorDataset
 from torchvision.models import ResNet18_Weights, resnet18
 
-from derma_mnist.config import BRIGHTNESS_STD, IMAGE_BORDER, PIXEL_MEAN, PIXEL_STD, ROOT
+from derma_mnist.config import PIXEL_MEAN, PIXEL_STD, ROOT
 
 _MODEL_REPO = "https://github.com/Sidel-Meril/derma-mnist-shortcuts-xyzh.git"
 _MODEL_REMOTE = "demo"
@@ -305,43 +306,8 @@ def _tensor_dataset(features: np.ndarray, labels: np.ndarray) -> TensorDataset:
     return TensorDataset(pixels, targets)
 
 
-def _augment_image(image: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
-    """Flip, crop the inner frame, and shift brightness. ``image`` is CHW.
-
-    Each axis flips with probability 1/2. The crop drops ``IMAGE_BORDER``
-    pixels on every side, at a random offset, then resizes back to the stored
-    side. Brightness moves by a uniform draw inside ±``BRIGHTNESS_STD`` on the
-    0–255 scale. Those two sizes are the border and the brightness standard
-    deviation from ``notebooks/data_analysis.ipynb``.
-    """
-    if torch.rand((), generator=generator).item() < 0.5:
-        image = image.flip(-1)
-    if torch.rand((), generator=generator).item() < 0.5:
-        image = image.flip(-2)
-    height, width = int(image.shape[-2]), int(image.shape[-1])
-    margin_h = min(IMAGE_BORDER, (height - 1) // 2)
-    margin_w = min(IMAGE_BORDER, (width - 1) // 2)
-    if margin_h > 0 and margin_w > 0:
-        crop_h = height - 2 * margin_h
-        crop_w = width - 2 * margin_w
-        top = int(torch.randint(0, 2 * margin_h + 1, (), generator=generator).item())
-        left = int(torch.randint(0, 2 * margin_w + 1, (), generator=generator).item())
-        cropped = image[:, top : top + crop_h, left : left + crop_w]
-        image = F.interpolate(
-            cropped.unsqueeze(0),
-            size=(height, width),
-            mode="bilinear",
-            align_corners=False,
-        ).squeeze(0)
-    low = (0.0 - PIXEL_MEAN) / PIXEL_STD
-    high = (1.0 - PIXEL_MEAN) / PIXEL_STD
-    half = BRIGHTNESS_STD / 255.0 / PIXEL_STD
-    shift = (torch.rand((), generator=generator).item() * 2.0 - 1.0) * half
-    return (image + shift).clamp(low, high).contiguous()
-
-
 class _TrainPixels(Dataset):
-    """Train rows. ``augment`` is on while weights update and off while scoring."""
+    """Train rows, used as stored (no augmentation)."""
 
     def __init__(
         self,
@@ -352,22 +318,12 @@ class _TrainPixels(Dataset):
         self.pixels = torch.from_numpy(np.ascontiguousarray(features))
         self.targets = torch.from_numpy(np.ascontiguousarray(np.asarray(labels, dtype=np.int64)))
         self.generator = generator
-        self.augment = True
 
     def __len__(self) -> int:
         return int(self.targets.shape[0])
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
-        image = self.pixels[index]
-        if self.augment:
-            image = _augment_image(image, self.generator)
-        return image, self.targets[index]
-
-
-def _set_train_augment(loader: DataLoader, enabled: bool) -> None:
-    dataset = loader.dataset
-    if isinstance(dataset, _TrainPixels):
-        dataset.augment = enabled
+        return self.pixels[index], self.targets[index]
 
 
 def _image_side(in_features: int, channels: int = 3) -> int:
@@ -444,11 +400,7 @@ class CNN(nn.Module):
         batch_size: int,
         seed: int,
     ) -> tuple[DataLoader, DataLoader]:
-        """Shuffled train loader and an ordered eval loader.
-
-        Train rows are flipped, randomly cropped to the inner frame, and
-        brightness-shifted. Eval rows are the stored pixels.
-        """
+        """Shuffled train loader and an ordered eval loader, both on stored pixels."""
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")
         generator = torch.Generator()
@@ -529,8 +481,8 @@ class CNN(nn.Module):
         cross-entropy and is minimized. ``accuracy_micro`` is the eval micro
         accuracy and is maximized. Accuracy and F1 stay on the history and do
         not choose the stopping epoch. With ``record_scores``, macro and micro
-        accuracy and F1 are scored in eval mode on both loaders. That score uses
-        the stored train pixels; augmentation stays on only while weights update.
+        accuracy and F1 are scored in eval mode on both loaders, using the
+        stored train pixels.
         """
         if epochs < 1:
             raise ValueError("epochs must be at least 1")
@@ -550,7 +502,7 @@ class CNN(nn.Module):
             lr=float(hparams["lr"]),
             weight_decay=float(hparams["weight_decay"]),
         )
-        criterion = nn.CrossEntropyLoss()
+        criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
         history: dict[str, list[float]] = {"train": [], "eval": []}
         if record_scores:
             for split in ("train", "eval"):
@@ -561,7 +513,6 @@ class CNN(nn.Module):
         stale = 0
         for _epoch in range(epochs):
             self.train()
-            _set_train_augment(train_loader, True)
             total = 0.0
             seen = 0
             for batch_x, batch_y in train_loader:
@@ -574,7 +525,6 @@ class CNN(nn.Module):
                 total += float(loss.detach().cpu()) * len(batch_y)
                 seen += len(batch_y)
             history["train"].append(total / seen)
-            _set_train_augment(train_loader, False)
             eval_scores: dict[str, float | None] | None = None
             if record_scores or monitor == "accuracy_micro":
                 if record_scores:
@@ -617,17 +567,29 @@ class CNN(nn.Module):
         return history
 
     @torch.inference_mode()
-    def predict_proba(self, pixels: np.ndarray, batch_size: int) -> np.ndarray:
-        """Class probabilities. Column order is the label index."""
+    def predict_proba(
+        self,
+        pixels: np.ndarray,
+        batch_size: int,
+        *,
+        on_batch: Callable[[int, int], None] | None = None,
+    ) -> np.ndarray:
+        """Class probabilities. Column order is the label index.
+
+        ``on_batch(done, total)`` is called after each batch, for progress logging.
+        """
         device = next(self.parameters()).device
         self.eval()
         chunks: list[np.ndarray] = []
-        for start in range(0, len(pixels), batch_size):
+        total = len(pixels)
+        for start in range(0, total, batch_size):
             batch = torch.from_numpy(np.ascontiguousarray(pixels[start : start + batch_size])).to(
                 device
             )
             logits = self(batch)
             chunks.append(torch.softmax(logits, dim=1).detach().cpu().numpy())
+            if on_batch is not None:
+                on_batch(min(start + batch_size, total), total)
         return np.concatenate(chunks, axis=0)
 
     def save(

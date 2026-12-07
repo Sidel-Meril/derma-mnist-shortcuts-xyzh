@@ -18,6 +18,7 @@ from generator import NAMES
 SIDES = ("test",)
 SEVERITIES = (1, 2, 3) #4, 5
 _EXAMPLES = 5
+N_PER_CLASS = 20
 
 
 def apply(
@@ -29,6 +30,22 @@ def apply(
 ) -> np.ndarray:
     module = importlib.import_module(f"generator.{name}")
     return module.apply(images, severity, rng=rng)
+
+
+def _sample_per_class(
+    images: np.ndarray,
+    labels: np.ndarray,
+    n_per_class: int,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Up to ``n_per_class`` images per label, chosen with ``rng``."""
+    chosen: list[int] = []
+    for label in np.unique(labels):
+        index = np.flatnonzero(labels == label)
+        count = min(n_per_class, len(index))
+        chosen.extend(rng.choice(index, size=count, replace=False).tolist())
+    chosen.sort()
+    return images[chosen], labels[chosen]
 
 
 def _example_rows(n_images: int, n_clean: int) -> list[int]:
@@ -85,6 +102,7 @@ def write(
     severities: tuple[int, ...] = SEVERITIES,
     seed: int = 7,
     sides: tuple[str, ...] = SIDES,
+    n_per_class: int = N_PER_CLASS,
 ) -> list[Path]:
     """Build ``<name>.npz`` files with ``{side}_images`` and ``{side}_labels``."""
     if not severities:
@@ -92,9 +110,11 @@ def write(
     rng = np.random.default_rng(seed)
     with np.load(source) as blob:
         loaded = {
-            side: (
+            side: _sample_per_class(
                 np.asarray(blob[f"{side}_images"]),
                 np.asarray(blob[f"{side}_labels"]).reshape(-1),
+                n_per_class,
+                rng,
             )
             for side in sides
         }

@@ -153,7 +153,7 @@ def test_cnn_builds_loaders(tmp_path: Path):
     assert np.array_equal(test_y.numpy(), labels[test_rows[:taken]])
 
 
-def test_train_loader_augments_pixels_and_eval_loader_does_not():
+def test_train_loader_keeps_stored_pixels_with_no_augmentation():
     features = np.zeros((4, 3, 128, 128), dtype=np.float32)
     features[0, :, 0, 0] = 1.0
     labels = np.arange(4, dtype=np.int64)
@@ -167,18 +167,11 @@ def test_train_loader_augments_pixels_and_eval_loader_does_not():
     )
     eval_x, eval_y = next(iter(eval_loader))
     train_x, train_y = next(iter(train_loader))
-    ordered = features[train_y.numpy()]
     assert tuple(eval_x.shape) == (4, 3, 128, 128)
     assert tuple(train_x.shape) == (4, 3, 128, 128)
     assert np.allclose(eval_x.numpy(), features)
     assert np.array_equal(eval_y.numpy(), labels)
-    assert torch.isfinite(train_x).all()
-    assert float(train_x.min()) >= -1.0
-    assert float(train_x.max()) <= 1.0
-    assert not np.allclose(train_x.numpy(), ordered)
-    train_loader.dataset.augment = False
-    clean_x, clean_y = next(iter(train_loader))
-    assert np.allclose(clean_x.numpy(), features[clean_y.numpy()])
+    assert np.allclose(train_x.numpy(), features[train_y.numpy()])
 
 
 def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.MonkeyPatch):
@@ -190,7 +183,7 @@ def test_resnet18_trains_backbone_and_head_on_cnn_loaders(monkeypatch: pytest.Mo
     assert model.backbone.fc.in_features == fresh.fc.in_features
     assert not torch.equal(model.backbone.conv1.weight, fresh.conv1.weight)
     assert all(param.requires_grad for param in model.parameters())
-    features = np.zeros((8, 3, 128, 128), dtype=np.float32)
+    features = np.random.default_rng(0).standard_normal((8, 3, 128, 128)).astype(np.float32)
     labels = np.array([0, 1, 2, 3, 4, 5, 6, 0], dtype=np.int64)
     train_loader, eval_loader = model.data_loaders(
         features,
