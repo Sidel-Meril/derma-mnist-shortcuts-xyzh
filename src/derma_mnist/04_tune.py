@@ -120,7 +120,7 @@ def run(
         raise ValueError(
             f"cross-validation needs at least {n_splits} rows of each class in train and test"
         )
-    folds = _folds(labels, cv_idx, n_splits)
+    folds = _folds(contract, pixels, labels, cv_idx, n_splits)
     tensor = contract.tensor_feature()
     if tensor.shape is None:
         raise ValueError("pixels feature is missing a shape")
@@ -135,11 +135,7 @@ def run(
         chosen["in_features"] = in_features
         chosen["n_classes"] = n_classes
         scores: list[float] = []
-        for fold_number, (fit_idx, val_idx) in enumerate(folds):
-            fit_x = contract.feature_matrix(pixels, fit_idx)
-            fit_y = labels[fit_idx]
-            val_x = contract.feature_matrix(pixels, val_idx)
-            val_y = labels[val_idx]
+        for fold_number, (fit_x, fit_y, val_x, val_y) in enumerate(folds):
             model = ResNet18.from_hparams(chosen)
             seed = RANDOM_SEED + trial.number * n_splits + fold_number
             train_loader, val_loader = model.data_loaders(
@@ -150,7 +146,6 @@ def run(
                 batch_size=int(chosen["batch_size"]),
                 seed=seed,
             )
-            del fit_x
             model.fit_from_dataset(
                 train_loader,
                 val_loader,
@@ -160,9 +155,7 @@ def run(
                 patience=patience,
                 monitor="loss",
             )
-            del train_loader, val_loader
             proba = model.predict_proba(val_x, int(chosen["batch_size"]))
-            del val_x
             scored = classification_scores(val_y, proba.argmax(axis=1))
             fold_score = scored["inv_weight_f1"]
             if fold_score is None:
@@ -239,22 +232,25 @@ def run(
 
 
 def _folds(
+    contract: ModelingContract,
+    pixels: np.ndarray,
     labels: np.ndarray,
     train_idx: np.ndarray,
     n_splits: int,
-) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Fold row indices only; feature matrices are materialized per fold on use.
-
-    Materializing all folds' feature matrices up front keeps every fold's
-    pixel copy alive for the whole study, which is large enough to OOM on a
-    constrained runtime (e.g. Colab). Index arrays are cheap to keep for every
-    trial; the pixel copy for one fold is built, used, and dropped before the
-    next fold starts.
-    """
+) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
     splitter = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=RANDOM_SEED)
-    folds: list[tuple[np.ndarray, np.ndarray]] = []
+    folds: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
     for fit_pos, val_pos in splitter.split(train_idx, labels[train_idx]):
-        folds.append((train_idx[fit_pos], train_idx[val_pos]))
+        fit_idx = train_idx[fit_pos]
+        val_idx = train_idx[val_pos]
+        folds.append(
+            (
+                contract.feature_matrix(pixels, fit_idx),
+                labels[fit_idx],
+                contract.feature_matrix(pixels, val_idx),
+                labels[val_idx],
+            )
+        )
     return folds
 
 
