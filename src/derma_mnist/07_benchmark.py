@@ -37,7 +37,7 @@ from matplotlib.font_manager import FontProperties
 from torch.nn import functional as F
 
 from derma_mnist.config import MODELING_CONTRACT_PATH, PIXEL_MEAN, PIXEL_STD
-from derma_mnist.model import CNN
+from derma_mnist.model import CNN, training_device
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, run_config, start
 
@@ -79,6 +79,9 @@ def run(
     if list(bundle["columns"]) != list(contract.features):
         raise ValueError("checkpoint columns do not match the model contract features")
     model = bundle["model"]
+    device = training_device()
+    model.to(device)
+    print(f"scoring on {device}")
     batch_size = int(bundle["hparams"]["batch_size"])
     names = _label_names(contract)
     n_classes = len(names) if names else int(model.logits.out_features)
@@ -118,7 +121,7 @@ def _sources(
 ) -> list[_Source]:
     found: list[_Source] = []
     recognized = False
-    for path in paths:
+    for file_index, path in enumerate(paths, start=1):
         with np.load(path) as blob:
             keys = set(blob.files)
         for side, side_group in _GROUPS:
@@ -129,6 +132,7 @@ def _sources(
             recognized = True
             if side_group != group:
                 continue
+            print(f"  [{group}] {file_index}/{len(paths)} scoring {path.name}", flush=True)
             found.append(
                 _source(path, images_key, labels_key, model, batch_size, shape, n_classes)
             )
