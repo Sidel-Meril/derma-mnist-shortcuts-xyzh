@@ -758,21 +758,31 @@ class CNN(nn.Module):
         return history
 
     @torch.inference_mode()
-    def predict_proba(self, pixels: np.ndarray, batch_size: int) -> np.ndarray:
+    def predict_proba(
+        self,
+        pixels: np.ndarray,
+        batch_size: int,
+        *,
+        on_batch: Callable[[int, int], None] | None = None,
+    ) -> np.ndarray:
         """Class probabilities. Column order is the label index.
 
         Runs on the module's current device, under autocast on CUDA.
+        ``on_batch(done, total)`` is called after each batch, for progress logging.
         """
         device = next(self.parameters()).device
         self.eval()
         chunks: list[torch.Tensor] = []
-        for start in range(0, len(pixels), batch_size):
+        total = len(pixels)
+        for start in range(0, total, batch_size):
             batch = torch.from_numpy(np.ascontiguousarray(pixels[start : start + batch_size])).to(
                 device
             )
             with _autocast(device):
                 logits = self(batch)
             chunks.append(torch.softmax(logits.float(), dim=1))
+            if on_batch is not None:
+                on_batch(min(start + batch_size, total), total)
         return torch.cat(chunks).cpu().numpy()
 
     def save(
