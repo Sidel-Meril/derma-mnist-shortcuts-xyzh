@@ -1,0 +1,15 @@
+2026-11-29 03:25:42 start E1b_resnet50_128px: --arch resnet50 --input-size 128 --class-weights none --sampler none --n-trials 10 --epochs 30 --fixed-params ../results/E1_resnet50_28px/best_params.json
+2026-11-29 04:14:11 done E1b_resnet50_128px in 48 min
+2026-11-29 04:14:11 start E3_resnet50_128px_class_weights: --arch resnet50 --input-size 128 --class-weights inverse --sampler none --n-trials 10 --epochs 30 --fixed-params ../results/E1_resnet50_28px/best_params.json
+2026-11-29 05:21:55 done E3_resnet50_128px_class_weights in 67 min
+2026-11-29 05:21:55 start E4_resnet50_128px_balanced_sampler: --arch resnet50 --input-size 128 --class-weights none --sampler balanced --n-trials 10 --epochs 30 --fixed-params ../results/E1_resnet50_28px/best_params.json
+2026-11-29 06:06:04 done E4_resnet50_128px_balanced_sampler in 44 min
+2026-11-29 06:06:04 start E2_convnext_tiny_128px: --arch convnext_tiny --input-size 128 --class-weights none --sampler none --n-trials 6 --epochs 20
+2026-11-29 16:43:47 FAILED E2_convnext_tiny_128px after 637 min
+2026-11-29 16:43:47 all experiments finished
+2026-11-29 16:44:07 skip E1b_resnet50_128px (already done)
+2026-11-29 16:44:07 skip E3_resnet50_128px_class_weights (already done)
+2026-11-29 16:44:07 skip E4_resnet50_128px_balanced_sampler (already done)
+2026-11-29 16:44:07 start E2_convnext_tiny_128px: --arch convnext_tiny --input-size 128 --class-weights none --sampler none --n-trials 6 --epochs 20
+2026-11-29 21:11:43 done E2_convnext_tiny_128px in 267 min
+2026-11-29 21:11:43 all experiments finished

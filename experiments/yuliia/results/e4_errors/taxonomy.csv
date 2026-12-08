@@ -1,0 +1,48 @@
+n,image_id,true,pred,p_pred,kind
+1,7295,bkl,nv,0.935,look-alike
+2,7277,mel,nv,0.935,look-alike
+3,8008,bkl,mel,0.926,quality
+4,7239,mel,nv,0.92,look-alike
+5,7823,mel,nv,0.918,look-alike
+6,7875,bkl,nv,0.913,look-alike
+7,7975,bkl,mel,0.912,look-alike
+8,7760,akiec,nv,0.91,look-alike
+9,7153,mel,nv,0.91,look-alike
+10,7855,mel,nv,0.893,look-alike
+11,7408,akiec,bkl,0.891,look-alike
+12,7698,bkl,nv,0.884,artifact: several lesions
+13,7847,bkl,df,0.876,look-alike
+14,7160,bkl,nv,0.872,look-alike
+15,7473,nv,bkl,0.871,quality
+16,7812,nv,mel,0.869,look-alike
+17,7260,akiec,bcc,0.858,look-alike
+18,7878,nv,bkl,0.855,quality
+19,7718,bkl,nv,0.846,quality
+20,7599,nv,bkl,0.841,artifact: dark corners
+21,7559,bkl,nv,0.84,look-alike
+22,7890,bkl,mel,0.817,look-alike
+23,7937,nv,mel,0.816,look-alike
+24,7601,nv,bkl,0.803,quality
+25,7117,bkl,nv,0.794,look-alike
+26,7131,nv,df,0.782,quality
+27,7848,bkl,akiec,0.78,artifact: dark corners
+28,7241,bcc,akiec,0.779,look-alike
+29,7332,nv,bcc,0.772,look-alike
+30,7152,bkl,mel,0.761,look-alike
+31,7240,bkl,akiec,0.742,quality
+32,7876,mel,bcc,0.739,look-alike
+33,7307,bkl,akiec,0.715,artifact: several lesions
+34,7815,akiec,bkl,0.693,look-alike
+35,7229,nv,bkl,0.693,quality
+36,7603,nv,bkl,0.68,look-alike
+37,7275,bkl,akiec,0.677,quality
+38,7567,bkl,nv,0.63,look-alike
+39,7807,akiec,mel,0.609,artifact: dark corners
+40,7481,akiec,bcc,0.605,look-alike
+41,7530,df,akiec,0.597,quality
+42,7703,mel,bkl,0.56,quality
+43,7363,nv,bcc,0.544,look-alike
+44,7814,df,nv,0.5,quality
+45,7998,bkl,nv,0.48,unsure
+46,7962,vasc,bkl,0.46,unsure
+47,7245,bkl,mel,0.325,unsure

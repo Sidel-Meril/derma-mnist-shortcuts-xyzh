@@ -1,0 +1,44 @@
+[
+  {
+    "label_name": "actinic keratoses and intraepithelial carcinoma",
+    "precision": 0.34146341463414637,
+    "recall": 0.42424242424242425,
+    "f1": 0.37837837837837834
+  },
+  {
+    "label_name": "basal cell carcinoma",
+    "precision": 0.5230769230769231,
+    "recall": 0.6538461538461539,
+    "f1": 0.5811965811965812
+  },
+  {
+    "label_name": "benign keratosis-like lesions",
+    "precision": 0.574468085106383,
+    "recall": 0.4909090909090909,
+    "f1": 0.5294117647058822
+  },
+  {
+    "label_name": "dermatofibroma",
+    "precision": 0.5555555555555556,
+    "recall": 0.4166666666666667,
+    "f1": 0.4761904761904762
+  },
+  {
+    "label_name": "melanoma",
+    "precision": 0.5234375,
+    "recall": 0.6036036036036037,
+    "f1": 0.5606694560669456
+  },
+  {
+    "label_name": "melanocytic nevi",
+    "precision": 0.9141104294478528,
+    "recall": 0.8882265275707899,
+    "f1": 0.9009826152683296
+  },
+  {
+    "label_name": "vascular lesions",
+    "precision": 0.7142857142857143,
+    "recall": 0.7142857142857143,
+    "f1": 0.7142857142857143
+  }
+]

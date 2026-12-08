@@ -1,0 +1,26 @@
+{
+  "name": "seed7_aug",
+  "seed": 7,
+  "augment": true,
+  "epochs_run": 9,
+  "best_epoch": 4,
+  "minutes": 10.9,
+  "train": {
+    "f1_macro": 0.9292321466442975,
+    "balanced_accuracy": 0.9501372277873894,
+    "accuracy": 0.9335362142422398,
+    "auc_macro": 0.9947878611273577
+  },
+  "val": {
+    "f1_macro": 0.7766725820763087,
+    "balanced_accuracy": 0.7790233497705302,
+    "accuracy": 0.924956369982548,
+    "auc_macro": 0.9819183224857769
+  },
+  "test": {
+    "f1_macro": 0.8087489429838658,
+    "balanced_accuracy": 0.7921124836585957,
+    "accuracy": 0.9201303993480032,
+    "auc_macro": 0.9821721134681953
+  }
+}

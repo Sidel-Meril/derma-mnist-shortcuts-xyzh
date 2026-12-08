@@ -1,0 +1,24 @@
+{
+  "backbone": "dinov2",
+  "C": 0.03,
+  "class_weight": null,
+  "feature_dim": 384,
+  "train": {
+    "f1_macro": 0.7711259921126894,
+    "balanced_accuracy": 0.733920722974131,
+    "accuracy": 0.8418746195982958,
+    "auc_macro": 0.9708928559014048
+  },
+  "val": {
+    "f1_macro": 0.5664830569081147,
+    "balanced_accuracy": 0.5347913411776194,
+    "accuracy": 0.8708551483420593,
+    "auc_macro": 0.9749516622501809
+  },
+  "test": {
+    "f1_macro": 0.701936974409714,
+    "balanced_accuracy": 0.6731139291159501,
+    "accuracy": 0.8753056234718827,
+    "auc_macro": 0.9687155940950885
+  }
+}

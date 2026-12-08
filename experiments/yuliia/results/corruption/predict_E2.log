@@ -1,0 +1,16 @@
+E2_convnext_tiny_128px clean 2005 images, 68 s
+E2_convnext_tiny_128px black_corner 6015 images, 191 s
+E2_convnext_tiny_128px brightness_down 6015 images, 13 s
+E2_convnext_tiny_128px brightness_up 6015 images, 12 s
+E2_convnext_tiny_128px characters 6015 images, 11 s
+E2_convnext_tiny_128px contrast_down 6015 images, 12 s
+E2_convnext_tiny_128px contrast_up 6015 images, 13 s
+E2_convnext_tiny_128px defocus_blur 6015 images, 8 s
+E2_convnext_tiny_128px gaussian_noise 6015 images, 11 s
+E2_convnext_tiny_128px impulse_noise 6015 images, 11 s
+E2_convnext_tiny_128px jpeg_compression 6015 images, 10 s
+E2_convnext_tiny_128px motion_blur 6015 images, 10 s
+E2_convnext_tiny_128px pixelate 6015 images, 12 s
+E2_convnext_tiny_128px shot_noise 6015 images, 10 s
+E2_convnext_tiny_128px speckle_noise 6015 images, 9 s
+E2_convnext_tiny_128px zoom_blur 6015 images, 8 s

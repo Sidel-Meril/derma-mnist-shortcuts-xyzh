@@ -1,0 +1,24 @@
+{
+  "backbone": "convnext",
+  "C": 0.03,
+  "class_weight": null,
+  "feature_dim": 768,
+  "train": {
+    "f1_macro": 0.8511858381368953,
+    "balanced_accuracy": 0.8203588903977176,
+    "accuracy": 0.8853317102860621,
+    "auc_macro": 0.9833343560736747
+  },
+  "val": {
+    "f1_macro": 0.6053738282061152,
+    "balanced_accuracy": 0.5653517112586661,
+    "accuracy": 0.8778359511343804,
+    "auc_macro": 0.955825712980846
+  },
+  "test": {
+    "f1_macro": 0.6178130684809816,
+    "balanced_accuracy": 0.5857355024863802,
+    "accuracy": 0.8712306438467807,
+    "auc_macro": 0.9688846998058479
+  }
+}

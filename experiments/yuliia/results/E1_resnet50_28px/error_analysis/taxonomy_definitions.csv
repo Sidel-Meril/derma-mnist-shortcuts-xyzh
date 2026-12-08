@@ -1,0 +1,6 @@
+category,definition,count
+image quality,"Lesion barely visible, very low contrast or blurred, or the lesion is larger than the frame.",15
+artifact,Something that is not the lesion: dark dermoscope corners (vignette) or several lesions/spots in one image.,9
+colour cue,"Dark blue-purple round lesion predicted as vascular lesion: the model seems to use colour, not structure.",3
+"look-alike, confident","Lesion clearly visible, classes look similar (nv/mel/bkl pigmented; akiec/bcc/bkl pink), model sure (p >= 0.5).",16
+"ambiguous, unsure","Lesion visible, but the model is not sure (p < 0.5): probability is split between classes.",17

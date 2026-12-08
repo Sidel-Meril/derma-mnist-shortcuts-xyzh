@@ -1,0 +1,8 @@
+{
+  "performance": {
+    "training_time_seconds": 354.0,
+    "epochs_run": 11,
+    "device": "mps",
+    "inference_latency_ms": 4.67
+  }
+}

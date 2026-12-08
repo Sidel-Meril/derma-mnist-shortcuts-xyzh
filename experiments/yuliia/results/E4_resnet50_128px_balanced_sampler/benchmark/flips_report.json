@@ -1,0 +1,90 @@
+{
+  "train": [
+    {
+      "label_name": "actinic keratoses and intraepithelial carcinoma",
+      "flips": 0,
+      "class_size": 0,
+      "flip_percent": 0.0
+    },
+    {
+      "label_name": "basal cell carcinoma",
+      "flips": 0,
+      "class_size": 0,
+      "flip_percent": 0.0
+    },
+    {
+      "label_name": "benign keratosis-like lesions",
+      "flips": 0,
+      "class_size": 0,
+      "flip_percent": 0.0
+    },
+    {
+      "label_name": "dermatofibroma",
+      "flips": 0,
+      "class_size": 0,
+      "flip_percent": 0.0
+    },
+    {
+      "label_name": "melanoma",
+      "flips": 0,
+      "class_size": 0,
+      "flip_percent": 0.0
+    },
+    {
+      "label_name": "melanocytic nevi",
+      "flips": 0,
+      "class_size": 0,
+      "flip_percent": 0.0
+    },
+    {
+      "label_name": "vascular lesions",
+      "flips": 0,
+      "class_size": 0,
+      "flip_percent": 0.0
+    }
+  ],
+  "test": [
+    {
+      "label_name": "actinic keratoses and intraepithelial carcinoma",
+      "flips": 1246,
+      "class_size": 2970,
+      "flip_percent": 41.95286195286195
+    },
+    {
+      "label_name": "basal cell carcinoma",
+      "flips": 3234,
+      "class_size": 4635,
+      "flip_percent": 69.77346278317152
+    },
+    {
+      "label_name": "benign keratosis-like lesions",
+      "flips": 5654,
+      "class_size": 9900,
+      "flip_percent": 57.111111111111114
+    },
+    {
+      "label_name": "dermatofibroma",
+      "flips": 807,
+      "class_size": 1035,
+      "flip_percent": 77.97101449275362
+    },
+    {
+      "label_name": "melanoma",
+      "flips": 6090,
+      "class_size": 10035,
+      "flip_percent": 60.68759342301943
+    },
+    {
+      "label_name": "melanocytic nevi",
+      "flips": 28289,
+      "class_size": 60345,
+      "flip_percent": 46.87878034634187
+    },
+    {
+      "label_name": "vascular lesions",
+      "flips": 606,
+      "class_size": 1305,
+      "flip_percent": 46.4367816091954
+    }
+  ]
+}

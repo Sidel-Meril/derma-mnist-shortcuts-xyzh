@@ -1,0 +1,18 @@
+{
+  "params": {
+    "n_hidden": 1,
+    "hidden_dim": 128,
+    "dropout": 0.0,
+    "lr": 0.00046655615233701455,
+    "weight_decay": 7.488075467672606e-06,
+    "batch_size": 64,
+    "arch": "resnet50",
+    "input_size": 128,
+    "class_weights": "none",
+    "sampler": "balanced",
+    "in_features": 2352,
+    "n_classes": 7
+  },
+  "val_inv_weight_f1": 0.5084784364359517,
+  "fixed_from": "../results/E1_resnet50_28px/best_params.json"
+}

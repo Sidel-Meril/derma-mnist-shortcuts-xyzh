@@ -1,0 +1,17 @@
+image,label,call,note
+train_06419,nv,ink,blue marker hatching around the lesion
+val_00948,nv,ink,blue marker hatching around the lesion
+train_03066,bkl,ink,blue marker lines at the edge
+val_00456,nv,ink,purple dots around the lesion
+train_06855,nv,ink,purple mark on the left
+train_06196,nv,not ink,Yuliia: probably a fibre or something else
+train_02024,bcc,not ink,"curled blue thread or fibre, not a pen line"
+val_00432,nv,not ink,Yuliia: probably not a mark
+val_00703,nv,ruler,blue ruler ticks on the left (not ink)
+test_01923,bcc,ink,blue marker strokes bottom-left
+train_03057,bcc,ink,blue marker strokes at the edges
+train_00275,bcc,ink,blue marker strokes on the right
+train_00414,mel,ink,purple mark bottom-right
+train_01388,nv,ink,"purple marks top-right, like val_00456"
+train_01926,akiec,not ink,"Yuliia: small blue spot, not a marker"
+train_01507,nv,not ink,"Yuliia: bluish tint, not a marker"

@@ -1,0 +1,167 @@
+% Standalone wrapper to compile Yuliia's part on its own.
+% In the group report, \input{yuliia_part} and add the figures block below.
+\documentclass[11pt]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+% Fact check: \chk{claim}{what the data say}; \reqnote{assignment issue}
+\newcommand{\chk}[2]{\textcolor{red}{#1}\textcolor{red}{\footnotesize\,[CHECK: #2]}}
+\newcommand{\reqnote}[1]{\par\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\color{red}\small #1}}\par}
+\graphicspath{{figures/}}
+
+\title{DermaMNIST: pretrained CNNs and class imbalance\\\large (draft of one part of the group report)}
+\author{Yuliia}
+\date{}
+
+\begin{document}
+\maketitle
+
+% Figures referenced from the text.
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{e1_confusion_val_named.png}
+\caption{E1 (ResNet-50, 28\,px): val confusion matrix. Left: counts. Right: share of the true class; the diagonal is recall.}
+\label{fig:e1-confusion}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\linewidth]{e1_typical_errors_val.png}
+\caption{E1: typical val errors, as \emph{true $\to$ predicted (confidence)}.}
+\label{fig:e1-typical}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.55\linewidth]{e1_loss.png}
+\caption{E1: focal loss per epoch. Train loss keeps falling; test loss is lowest after about 9 epochs.}
+\label{fig:e1-loss}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.6\linewidth]{e1_grad_cam_correct.png}
+\caption{E1: Grad-CAM at 28\,px. The last feature map is $1\times1$, so the heatmap is empty.}
+\label{fig:e1-gradcam}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.6\linewidth]{e1b_grad_cam_correct.png}
+\caption{E1b (128\,px input): Grad-CAM for correct val predictions. The map is $4\times4$, upscaled.}
+\label{fig:e1b-gradcam-correct}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.6\linewidth]{e1b_grad_cam_incorrect.png}
+\caption{E1b: Grad-CAM for wrong val predictions, as \emph{true $\to$ predicted}.}
+\label{fig:e1b-gradcam-incorrect}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.49\linewidth]{heatmap_extra_error.png}\hfill
+\includegraphics[width=0.49\linewidth]{heatmap_bal_acc_drop.png}
+\caption{Benchmark per corruption type, severities 1--3 pooled, in points. Left: extra error over clean test images. Right: drop in balanced accuracy. E1 looks robust to noise by error, but not by balanced accuracy.}
+\label{fig:corr-heatmaps}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{black_corner_examples.png}
+\caption{black\_corner at severity 3. Top: clean image; bottom: with the black square. Left four: E1b, correct melanomas that become nv with a top-left square. Right four: E3a, correct nevi that become melanoma with a top-right square. Title: model, predicted class, its probability.}
+\label{fig:black-corner-examples}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.5\linewidth]{native_heatmap_bal_acc_drop.png}
+\caption{Real 128\,px runs on the lesion-clean split: drop in balanced accuracy per corruption type, on the 1227 benchmark images that are not in train. Severities 1--3 pooled, in points.}
+\label{fig:native-heatmap}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{e4_confusion_val.png}
+\caption{E4 (ConvNeXt-Tiny, real 128\,px): val confusion matrix on the lesion-clean split. Left: counts. Right: share of the true class; the diagonal is recall.}
+\label{fig:e4-confusion}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{e4_confident_errors.png}
+\caption{E4: the 12 most confident val errors, as \emph{true -> predicted (confidence)}. Five of them are melanomas called nv with confidence 0.89--0.94.}
+\label{fig:e4-errors}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.6\linewidth]{e4_grad_cam_incorrect.png}
+\caption{E4: Grad-CAM for wrong test predictions. The map is $4\times4$, upscaled.}
+\label{fig:e4-gradcam}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.45\linewidth]{e4_reliability_val.png}
+\caption{E4: reliability on val before and after temperature scaling ($T$ fitted on test). Points below the diagonal: too confident; above: not confident enough.}
+\label{fig:e4-reliability}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.48\linewidth]{e4a_ens_confusion_val.png}\hfill
+\includegraphics[width=0.42\linewidth]{e4a_ens_reliability_val.png}
+\caption{Ensemble of the three E4a runs, val. Left: confusion matrix (counts; colour is the share of the true class). Right: reliability of E4 and of the ensemble, before temperature scaling.}
+\label{fig:e4a-ens}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\linewidth]{e4a_ens_typical_errors.png}
+\caption{E4a ensemble: typical errors on val and test, as \emph{true -> predicted (confidence)}. Columns: the four most common confusions; three images each, from low to high confidence.}
+\label{fig:e4a-ens-typical}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{e4a_ens_grad_cam.png}
+\caption{E4a ensemble: Grad-CAM on val, the mean of the maps of the three runs for the predicted class ($4\times4$ map, upscaled). Rows 1--2: six correct predictions, one per class. Rows 3--4: six errors.}
+\label{fig:e4a-ens-gradcam}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{pen_marks.png}
+\caption{All 10 images with pen marks that we found (real 128\,px DermaMNIST). Title: class (split).}
+\label{fig:pen-marks}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{vignette_examples.png}
+\caption{Random images with a dermatoscope vignette (real 128\,px DermaMNIST). Title: class (split).}
+\label{fig:vignette-examples}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\linewidth]{vignette_counterfactual.png}
+\caption{Counterfactual test at $28\times28$ (the input size of E1). Top: the average real vignette profile added to clean images. Bottom: the vignette removed by filling the corners with the skin colour.}
+\label{fig:vignette-cf}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{duplicates.png}
+\caption{Near-identical images of the same lesion. Left pair: one melanoma in train and in test. Middle pair: in test. Right pair: in train.}
+\label{fig:duplicates}
+\end{figure}
+
+\input{yuliia_part}
+
+\end{document}

@@ -1,0 +1,61 @@
+id,row,true,pred,p_pred,p_true,sharpness,contrast,brightness,category,note
+1,7070,bkl,nv,0.71,0.16,2.46,0.168,0.647,"look-alike, confident",
+2,7103,akiec,mel,0.39,0.23,2.41,0.095,0.688,"ambiguous, unsure",
+3,7107,nv,bkl,0.54,0.22,0.75,0.063,0.581,"look-alike, confident",
+4,7115,mel,nv,0.55,0.31,2.53,0.141,0.607,image quality,lesion larger than frame
+5,7130,nv,bkl,0.35,0.15,0.28,0.039,0.574,image quality,lesion barely visible
+6,7132,nv,mel,0.48,0.44,4.08,0.096,0.774,"ambiguous, unsure",
+7,7162,mel,nv,0.51,0.46,2.49,0.152,0.59,"look-alike, confident",
+8,7202,nv,bkl,0.5,0.49,1.15,0.114,0.625,image quality,low contrast / blurred
+9,7203,bcc,akiec,0.48,0.34,0.79,0.038,0.829,image quality,lesion barely visible
+10,7205,nv,mel,0.65,0.26,4.62,0.264,0.794,"look-alike, confident",
+11,7230,nv,mel,0.56,0.37,2.58,0.175,0.674,"look-alike, confident",
+12,7247,bkl,mel,0.7,0.14,6.43,0.245,0.698,"look-alike, confident",
+13,7284,nv,bkl,0.41,0.31,1.1,0.107,0.582,"ambiguous, unsure",
+14,7353,bkl,bcc,0.36,0.15,1.33,0.056,0.701,"ambiguous, unsure",
+15,7362,nv,bcc,0.76,0.02,2.14,0.115,0.74,"look-alike, confident",
+16,7366,bcc,df,0.33,0.25,0.66,0.094,0.69,"ambiguous, unsure",
+17,7381,nv,mel,0.43,0.41,2.61,0.126,0.733,"ambiguous, unsure",
+18,7383,nv,bkl,0.44,0.27,0.67,0.099,0.588,image quality,low contrast / blurred
+19,7421,bkl,nv,0.47,0.17,2.51,0.082,0.612,"ambiguous, unsure",
+20,7435,mel,nv,0.72,0.25,1.15,0.116,0.704,"look-alike, confident",
+21,7445,nv,mel,0.58,0.37,5.27,0.208,0.575,image quality,lesion larger than frame
+22,7461,mel,nv,0.36,0.35,4.46,0.096,0.539,artifact,dark dermoscope corners
+23,7463,nv,mel,0.53,0.22,6.64,0.08,0.58,artifact,several lesions or spots
+24,7503,bkl,nv,0.48,0.14,3.21,0.17,0.647,"ambiguous, unsure",
+25,7536,nv,mel,0.62,0.08,7.5,0.214,0.661,"look-alike, confident",
+26,7541,nv,vasc,0.53,0.3,3.36,0.156,0.809,colour cue,dark blue-purple blob -> vasc
+27,7553,df,bcc,0.64,0.02,0.61,0.052,0.71,image quality,lesion barely visible
+28,7566,bkl,nv,0.55,0.13,2.03,0.074,0.735,"look-alike, confident",
+29,7599,bkl,mel,0.52,0.34,7.06,0.142,0.588,artifact,several lesions or spots
+30,7616,mel,nv,0.49,0.34,2.46,0.126,0.754,"ambiguous, unsure",
+31,7639,nv,vasc,0.84,0.09,4.13,0.198,0.703,colour cue,dark blue-purple blob -> vasc
+32,7653,bcc,akiec,0.52,0.13,4.16,0.088,0.639,"look-alike, confident",
+33,7656,df,bcc,0.53,0.05,0.39,0.043,0.758,image quality,lesion barely visible
+34,7680,bkl,akiec,0.48,0.1,2.32,0.06,0.677,"ambiguous, unsure",
+35,7697,bkl,mel,0.38,0.24,4.39,0.07,0.689,artifact,several lesions or spots
+36,7703,nv,bkl,0.43,0.16,1.03,0.088,0.505,image quality,low contrast / blurred
+37,7720,bkl,mel,0.32,0.29,3.55,0.08,0.635,"ambiguous, unsure",
+38,7723,mel,nv,0.63,0.28,2.38,0.123,0.743,"look-alike, confident",
+39,7749,bkl,mel,0.37,0.31,1.63,0.056,0.71,image quality,lesion barely visible
+40,7754,nv,mel,0.48,0.47,3.82,0.146,0.67,"ambiguous, unsure",
+41,7760,nv,mel,0.58,0.26,2.07,0.117,0.661,"look-alike, confident",
+42,7782,akiec,mel,0.36,0.31,2.18,0.091,0.645,image quality,lesion barely visible
+43,7783,bkl,bcc,0.44,0.32,3.22,0.084,0.547,image quality,lesion barely visible
+44,7796,nv,vasc,0.92,0.04,1.75,0.138,0.796,colour cue,dark blue-purple blob -> vasc
+45,7806,akiec,nv,0.32,0.16,5.51,0.117,0.649,artifact,dark dermoscope corners
+46,7821,mel,nv,0.48,0.29,6.23,0.127,0.623,artifact,dark dermoscope corners
+47,7830,nv,mel,0.37,0.23,4.53,0.199,0.572,"ambiguous, unsure",
+48,7839,nv,mel,0.53,0.39,3.47,0.187,0.618,"look-alike, confident",
+49,7841,mel,nv,0.47,0.44,6.11,0.212,0.592,artifact,dark dermoscope corners
+50,7842,df,akiec,0.52,0.03,1.37,0.056,0.715,image quality,lesion barely visible
+51,7853,nv,bcc,0.3,0.24,2.51,0.086,0.686,artifact,dark dermoscope corners
+52,7854,mel,nv,0.49,0.35,2.4,0.11,0.579,"ambiguous, unsure",
+53,7865,nv,mel,0.34,0.31,1.72,0.121,0.54,"ambiguous, unsure",
+54,7875,mel,bcc,0.36,0.11,1.84,0.112,0.609,"ambiguous, unsure",
+55,7876,mel,nv,0.6,0.27,2.38,0.073,0.622,"look-alike, confident",
+56,7887,bkl,nv,0.47,0.28,3.63,0.147,0.644,"ambiguous, unsure",
+57,7946,nv,bkl,0.47,0.22,0.2,0.033,0.654,image quality,lesion barely visible
+58,7962,nv,bkl,0.58,0.4,2.26,0.147,0.511,image quality,lesion larger than frame
+59,8001,mel,nv,0.53,0.36,2.44,0.089,0.677,artifact,dark dermoscope corners
+60,8007,bkl,mel,0.65,0.16,2.43,0.081,0.595,"look-alike, confident",

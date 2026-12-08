@@ -1,0 +1,998 @@
+% Part of the group report: pretrained CNNs and class imbalance (Yuliia).
+% All overnight runs (E5--E7) are filled in. \todo{} marks what still needs a human check.
+% Needs: graphicx, booktabs, xcolor; \newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+% \reqnote{..} (open assignment issues) is defined in main_yuliia.tex; remove the box before merging.
+
+\section{Pretrained CNNs and class imbalance}
+\label{sec:cnn}
+
+\reqnote{OPEN against assignment.pdf (Dec 8). Fixed: model choice, compute time, logging, choice of the best model, error analysis of the best model (typical errors, taxonomy of 106 errors, Grad-CAM for correct and wrong predictions).\\
+Still open:\\
+1. The error kinds of the E4a ensemble were proposed by the LLM and still need a check by eye (\texttt{results/e4a\_ens\_errors/}).\\
+2. Report ``at most 6 pages plus appendices'': this part alone is about 21 pages before the journal (with figures).\\
+3. DINOv2 ViT-S/14 and ResNet-18 are named in the assignment as models not to use; we explain why they appear, but a grader may still object.}
+
+\subsection{Question and models}
+
+Our track asks what the model really looks at and how much of its accuracy is real.
+In this part we test two things.
+First, does a stronger pretrained CNN learn the rare classes better than ResNet-18?
+Second, does it help to correct the class imbalance directly, in the loss or in the sampler?
+
+We chose two models that are not in the hands-on notebook.
+\textbf{ResNet-50} is a deeper residual network from the same family as ResNet-18.
+It is not a test of depth alone: ResNet-50 has bottleneck blocks and 2048 features (ResNet-18: basic blocks and 512), and its ImageNet weights come from a newer training recipe (torchvision V2; our ResNet-18 uses V1).
+\textbf{ConvNeXt-Tiny} is a modern CNN with ideas from transformers: $7\times7$ kernels, LayerNorm and fewer activations.
+It is stronger than ResNet-50 on ImageNet.
+Both are pretrained on ImageNet and fully fine-tuned: the new 7-class head and the backbone are trained together.
+ResNet-18 and DINOv2 ViT-S/14 are the models of the hands-on notebook, so they are not our study models. ResNet-18 appears only as the team baseline and in one control experiment (E7: does the augmentation gain carry over to another network?). DINOv2 appears only as a frozen linear probe, to compare with the result of the lecture practicum (E4p).
+
+\subsection{Setup}
+
+\paragraph{Data and splits.}
+We use the official DermaMNIST splits at $28\times28$: 7007 train, 2005 test and 1003 val images.
+Our naming is different from the assignment.
+\emph{Train} and \emph{test} are used for tuning: Optuna runs 3-fold cross-validation on train and test together, and the final model uses test for early stopping.
+\emph{Val} is our hold-out set.
+No choice is made on val, and we look at it only after a run is finished.
+So our val plays the role of the test set in the assignment.
+
+\paragraph{Training.}
+All runs use the same pipeline as the ResNet-18 baseline.
+The loss is focal loss.
+Augmentation is random horizontal and vertical flips, a random crop of the inner frame, and a brightness shift.
+The optimizer is Adam.
+Training stops when the test loss has not improved for 5 epochs, and we keep the best epoch.
+Optuna (TPE sampler, median pruner) searches the learning rate, weight decay and batch size.
+It maximises the inverse-support-weighted F1, so each class counts the same, whatever its size.
+We report macro F1 and balanced accuracy on val.
+Micro accuracy is not a good main metric here: 67\% of val images are melanocytic nevi (nv), so a model that always says ``nv'' gets 0.67 accuracy.
+
+\paragraph{Input size.}
+At $28\times28$ the last ResNet-50 feature map is $1\times1$.
+Grad-CAM then has one value per image and the heatmap is empty.
+For this reason we also run the models with the images upscaled to $128\times128$ inside the network (bilinear).
+This gives a $4\times4$ map for Grad-CAM.
+Upscaling adds no new detail: it only changes the scale that the pretrained filters see.
+
+\paragraph{Compute.}
+All runs are on an Apple laptop GPU (PyTorch MPS backend).
+To stay within the budget, only the first ResNet-50 run and ConvNeXt-Tiny have their own Optuna search.
+The other runs reuse the optimizer settings of the first ResNet-50 run, so each run changes only one factor.
+Still, this part used more than the ``few GPU hours'' of the assignment: the two ConvNeXt-Tiny searches took about 8 hours (E2, with one failed trial of 6 hours) and 9 hours (E4), and the seed and augmentation runs (E4s--E7) about 5 hours. We added the seed runs because one seed per setting turned out to be too noisy (E4s).
+\paragraph{Logging.}
+E1--E4 are logged in Weights \& Biases (run names in the journal). The later runs (E4s--E7) are logged as \texttt{history.json} (loss and scores per epoch) and \texttt{metrics.json} in \texttt{results/e4\_variants/} and \texttt{results/night\_variants/}.
+
+\subsection{Experiments}
+
+Table~\ref{tab:cnn-runs} lists the runs.
+For E1--E3b and the later variants, the hypothesis was written in the experiment journal before the run; E4, E4r and E4p were added later, and the journal says so (Appendix~\ref{app:journal-cnn}).
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{llllp{5.2cm}}
+\toprule
+ID & Model & Input & Change & Hypothesis (short) \\
+\midrule
+E1  & ResNet-50     & 28  & deeper network     & better rare-class F1 than ResNet-18 \\
+E1b & ResNet-50     & 128 up & input size         & Grad-CAM works; F1 close to E1 \\
+E2  & ConvNeXt-Tiny & 128 up & architecture       & F1 close to or above E1b; fewer errors on corrupted images \\
+E3a & ResNet-50     & 128 up & class weights      & rare-class recall up, nv recall down \\
+E3b & ResNet-50     & 128 up & balanced sampler   & same as E3a, but more overfitting \\
+E4  & ConvNeXt-Tiny & 128 real & team recipe & added later; no hypothesis written before the run \\
+E4s & ConvNeXt-Tiny & 128 real & seeds 8, 9      & seed spread of val macro F1 below 0.03 \\
+E4a & ConvNeXt-Tiny & 128 real & flips and turns  & less overfitting, val F1 not lower \\
+E4r & ConvNeXt-Tiny & 128 real & ensemble, threshold & observation after the val results \\
+E4p & ConvNeXt, DINOv2 & 128 real & frozen backbone & no hypothesis written before the run \\
+E5  & ConvNeXt-Tiny & 128 real & + crop, light    & smaller gap, val F1 not lower than E4a \\
+E6  & ConvNeXt-Tiny & 128 real & no sampler       & plain loss: lower balanced accuracy \\
+E7  & ResNet-18     & 128 real & flips and turns  & gain of at least 0.03 val F1 \\
+\bottomrule
+\end{tabular}
+\caption{Runs in this part. ``128 up'': $28\times28$ images upscaled to $128\times128$ inside the network (bilinear), not the real 128\,px release. E1b, E3a and E3b use the optimizer settings of E1. E3a and E3b are one experiment: two ways to handle class imbalance. ``128 real'': the real 128\,px release, lesion-clean split and team recipe. E4s, E4a, E5, E6 and E7 use seeds 7, 8, 9; E4r and E4p fine-tune nothing new.}
+\label{tab:cnn-runs}
+\end{table}
+
+
+\subsection{Results}
+
+\paragraph{E1: ResNet-50 against ResNet-18.}
+Optuna ran 10 trials (3 were pruned) and took about 45 minutes.
+The best setting was a learning rate of $4.7\cdot10^{-4}$, weight decay $7.5\cdot10^{-6}$ and batch size 64.
+The final model trained for 100 seconds (14 epochs).
+Inference takes 4.3 ms per image.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{macro F1} & \multicolumn{2}{c}{balanced acc.} & \multicolumn{2}{c}{micro acc.} \\
+Model & val & test & val & test & val & test \\
+\midrule
+Always ``nv''      & 0.11  & 0.11  & 0.14  & 0.14  & 0.67  & 0.67 \\
+ResNet-18 (baseline) & 0.486 & 0.468 & 0.484 & 0.479 & 0.769 & 0.760 \\
+ResNet-50 (E1)     & 0.542 & 0.573 & 0.556 & 0.581 & 0.738 & 0.748 \\
+ResNet-50, 128 px up (E1b)   & 0.556 & 0.518 & 0.545 & 0.533 & 0.759 & 0.743 \\
+ConvNeXt-Tiny, 128 px up (E2) & \textbf{0.592} & \textbf{0.594} & \textbf{0.599} & 0.590 & \textbf{0.778} & \textbf{0.778} \\
+E1b + class weights (E3a)    & 0.428 & 0.465 & 0.571 & \textbf{0.635} & 0.561 & 0.596 \\
+E1b + balanced sampler (E3b) & 0.537 & 0.509 & 0.593 & 0.587 & 0.632 & 0.618 \\
+\bottomrule
+\end{tabular}
+\caption{Main results. Val is the hold-out set. Test was used for tuning and early stopping, so test scores are optimistic. Best value in each column in bold. ``128 px up'': $28\times28$ images upscaled to $128\times128$ inside the network.}
+\label{tab:cnn-results}
+\end{table}
+
+ResNet-50 is better on the rare classes.
+On val, macro F1 grows from 0.486 to 0.542 and balanced accuracy from 0.484 to 0.556.
+The price is a lower micro accuracy (0.769 to 0.738): the model gives fewer correct answers for nv, the largest class.
+The Matthews correlation also drops a little (0.543 to 0.515), and macro ROC-AUC stays almost the same (0.930 and 0.924).
+So the deeper model moves the decision boundary towards the rare classes, but its ranking of the images is not better.
+The val gain (+0.056 macro F1) comes from a set with only 12 dermatofibroma and 14 vascular images.
+One or two images change the F1 of these classes a lot, so a part of this gain can be noise.
+
+The model overfits a little.
+Train macro F1 is 0.66, and val macro F1 is 0.54.
+The test loss is lowest after about 9 epochs and then goes up and down, while the train loss keeps falling (Figure~\ref{fig:e1-loss}).
+
+\paragraph{How much accuracy is real.}
+E1 gets a micro accuracy of 0.738 on val.
+A model that always says ``nv'' gets 0.67.
+So most of the micro accuracy comes from the class prior, and the model adds only about 7 points over it.
+Per class, the picture is clear: F1 is 0.88 for nv, but only 0.40--0.57 for actinic keratoses, basal cell carcinoma, benign keratosis, dermatofibroma and melanoma.
+
+\paragraph{Corrupted images.}
+We also test E1 on the team benchmark: 15 corruptions (noise, blur, brightness, contrast, JPEG, black corners, text) applied to the 2005 test images, 90\,225 images in total.
+The error rate grows from 25.2\% on clean test images to 32.3\% on corrupted ones.
+It is 14\% for nv, but 53--84\% for every other class (84\% for dermatofibroma).
+Under corruption the model falls back to the majority class.
+Section~\ref{sec:cnn-corruption} looks at each corruption type.
+
+\paragraph{E1b: larger input.}
+E1b is E1 with the input upscaled from 28 to 128\,px, with the same optimizer settings.
+On val it is a little better than E1 on most metrics: macro F1 0.556 (E1: 0.542), micro accuracy 0.759 (0.738), Matthews correlation 0.539 (0.515), macro ROC-AUC 0.932 (0.924).
+Balanced accuracy is a little lower (0.545 against 0.556).
+On test, E1 is better (macro F1 0.573 against 0.518).
+So the two models swap places between val and test, and all val differences are 1--2.5 points.
+With 12 dermatofibroma and 14 vascular images in val, we read this as ``no real difference''.
+Per class, E1b finds more basal cell carcinoma (recall 0.67 against 0.58) and fewer actinic keratoses (0.36 against 0.48).
+This matches our hypothesis: upscaling adds no new detail, so we did not expect a big gain.
+The price is time: training takes 354 seconds instead of 100, and tuning the same 10 trials would take about 4.5 times longer (32 against 7 seconds per epoch).
+The real gain of E1b is that Grad-CAM works (see below).
+
+\paragraph{E3a and E3b: class weights and balanced sampler.}
+Both runs are E1b with one change for class imbalance.
+Table~\ref{tab:imbalance-recall} shows val recall per class.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccccccc}
+\toprule
+Run & akiec & bcc & bkl & df & mel & nv & vasc \\
+\midrule
+E1b (no change)         & 0.36 & \textbf{0.67} & 0.36 & 0.42 & 0.53 & \textbf{0.90} & 0.57 \\
+E3a (class weights)     & \textbf{0.82} & 0.42 & 0.35 & \textbf{0.50} & \textbf{0.61} & 0.58 & 0.71 \\
+E3b (balanced sampler)  & 0.73 & 0.54 & \textbf{0.55} & 0.42 & 0.45 & 0.68 & \textbf{0.79} \\
+\midrule
+val images              & 33 & 52 & 110 & 12 & 111 & 671 & 14 \\
+\bottomrule
+\end{tabular}
+\caption{Val recall per class for the imbalance runs.}
+\label{tab:imbalance-recall}
+\end{table}
+
+Both methods move predictions from nv to the rare classes, as we expected.
+Actinic keratoses recall doubles (0.36 to 0.73--0.82).
+Nevus recall falls from 0.90 to 0.58 (E3a) and 0.68 (E3b).
+But the total gain is small.
+Balanced accuracy on val grows by only 3 points (E3a) and 5 points (E3b).
+Micro accuracy falls by 20 and 13 points, and macro F1 falls too (0.428 and 0.537 against 0.556), because precision of the rare classes drops.
+For example, E3a has precision 0.20 for actinic keratoses and 0.17 for dermatofibroma: four of five such predictions are wrong.
+Macro ROC-AUC also drops (0.906 and 0.896 against 0.932), so the models do not rank images better; they only move the decision threshold, and the move costs some ranking quality.
+
+What we learn from this: the low rare-class scores are not only a problem of the class prior.
+If the model were good at the rare classes and only biased towards nv, re-weighting would help much more.
+The model simply cannot separate these classes well at this resolution.
+
+Two results differ from our hypotheses.
+First, the balanced sampler is \emph{better} than class weights on almost every val metric (macro F1 0.537 against 0.428, balanced accuracy 0.593 against 0.571).
+We expected the opposite.
+Second, the sampler does overfit more, as we expected: the gap between train and val balanced accuracy is 0.16 for E3b, 0.12 for E3a and 0.08 for E1b.
+So the sampler memorises the rare images, but it still generalises better than the weighted loss.
+One possible reason: with class weights, the dermatofibroma weight is 12.5 and the nv weight is 0.2, a ratio of about 60.
+Such large weights make the gradient noisy, and early stopping on test focal loss (also weighted) may pick a weak epoch.
+We did not test this.
+
+\paragraph{Corrupted images, all runs.}
+\begin{center}
+\small
+\begin{tabular}{lccccc}
+\toprule
+ & E1 & E1b & E2 & E3a & E3b \\
+\midrule
+error on clean test images      & 25.2\% & 25.7\% & 22.2\% & 40.4\% & 38.2\% \\
+error on corrupted test images  & 32.3\% & 39.0\% & 30.0\% & 57.4\% & 50.9\% \\
+increase                        & +7.1   & +13.3  & +7.8   & +17.0  & +12.7 \\
+\midrule
+balanced accuracy, clean        & 58.1\% & 53.3\% & 59.0\% & 63.5\% & 58.7\% \\
+balanced accuracy, corrupted    & 38.7\% & 40.0\% & 44.4\% & 44.5\% & 42.7\% \\
+drop                            & $-19.4$ & $-13.3$ & $-14.6$ & $-19.0$ & $-16.0$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+By error rate, E1 looks the most robust and E1b much less robust: its error grows almost twice as much.
+By balanced accuracy, it is the other way round: E1 loses the most (19.4 points) and E1b the least (13.3 points).
+The reason is the class prior.
+E1 falls back to nv under corruption (14\% error for nv, 69\% for melanoma).
+A model that says ``nv'' for every image already has only 33\% error on test, so falling back to nv keeps the error low but makes the model useless for the other classes.
+E1b makes more errors on nv (26\%) and fewer on melanoma (51\%), so under corruption it moves towards melanoma.
+Section~\ref{sec:cnn-corruption} shows which corruptions cause this.
+E3a and E3b are worse on clean images already, so their corrupted error is higher too, but their balanced accuracy on corrupted images is among the best.
+E2 is the only run that is good on both measures: it has the lowest error on corrupted images (30.0\%) and, with E3a, the highest balanced accuracy on them (44.4\%), and it loses only 14.6 points.
+
+\subsection{Errors per corruption type}
+\label{sec:cnn-corruption}
+
+We predicted every benchmark file with each of the five checkpoints and compared each corrupted image with its clean version (same test image, same model).
+For each run, corruption and severity we computed the error, the balanced accuracy and the share of images predicted as melanoma and as nv.
+Figure~\ref{fig:corr-heatmaps} shows the extra error and the drop in balanced accuracy, with severities 1--3 pooled.
+Scripts: \texttt{results/corruption\_predict.py} and \texttt{results/corruption\_analysis.py}.
+
+\paragraph{The error rate hides the collapse to nv.}
+Under noise, E1 gets only 5--8 points of extra error, while E1b, E3a and E3b get 12--54 points and E2 gets 6--13 points (Figure~\ref{fig:corr-heatmaps}, left).
+But E1 is not robust to noise.
+At the highest severity of shot, Gaussian and impulse noise, E1 predicts nv for 99--100\% of the images, and its melanoma recall falls to 0--4\%.
+Its error stays near 33\%, which is just the share of non-nv images in test.
+The balanced accuracy shows this: E1 loses 43.5 points under shot noise and 38.4 under impulse noise, more than any other run (Figure~\ref{fig:corr-heatmaps}, right).
+So for this data set, error rate alone is a misleading robustness metric; we also need balanced accuracy or per-class recall.
+
+\paragraph{Where predictions go.}
+Each corruption type pushes the models towards one class.
+In points of the share of images, severities pooled:
+\begin{center}
+\small
+\begin{tabular}{lcccccccc}
+\toprule
+ & \multicolumn{4}{c}{change in share predicted mel} & \multicolumn{4}{c}{change in share predicted nv} \\
+ & E1 & E1b & E3a & E3b & E1 & E1b & E3a & E3b \\
+\midrule
+characters      & +34 & +37 & +37 & +30 & $-30$ & $-33$ & $-28$ & $-32$ \\
+shot noise      & $-12$ & +42 & +33 & +5 & +34 & $-51$ & $-39$ & $-44$ \\
+speckle noise   & $-8$ & +31 & +5 & $-1$ & +25 & $-44$ & $-22$ & $-27$ \\
+impulse noise   & $-10$ & +9 & +54 & +53 & +28 & 0 & $-32$ & $-21$ \\
+defocus blur    & $-12$ & $-13$ & $-19$ & $-15$ & +25 & +22 & +11 & +19 \\
+motion blur     & $-11$ & $-10$ & $-16$ & $-10$ & +25 & +15 & +12 & +11 \\
+brightness down & $-8$ & $-3$ & +8 & $-6$ & +5 & +9 & $-19$ & +5 \\
+black corner    & +1 & 0 & +49 & +4 & +1 & +7 & $-21$ & +3 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+\item \textbf{Text on the image (characters)} is the worst corruption for E1 and one of the worst for all runs (30--34 points of extra error). All four models move to melanoma. At severity 3, E1 calls 63\% of the nevi it got right on clean images melanoma; E3a and E3b do this for 79\% and 82\%. This looks like the pen-mark effect from the literature (Section~\ref{sec:cnn-artifacts}): marks on the skin are linked with melanoma. We did not check whether the training images contain text (some HAM10000 images show rulers with numbers), so the models may react to any dark, sharp, high-contrast strokes, as in pen marks. We have not checked this with Grad-CAM.
+\item \textbf{Noise} splits the runs. The 28\,px model calls noisy images nv. The 128\,px models call them melanoma or other non-nv classes. One possible reason: at 128\,px, each noisy 28\,px pixel becomes a $4\times4$ block, which may look like a coarse, irregular texture; at 28\,px the pretrained filters see noise only as single pixels. This is a hypothesis; we did not test it. For E1b, shot noise is already severe at severity 1 (81\% error).
+\item \textbf{Blur} moves all models towards nv. One possible reason: a blurred lesion has smooth borders and even colour, and these are the features of a benign nevus. We did not test this.
+\item \textbf{Low brightness} moves E1, E1b and E3b towards nv: at severity 3 their melanoma recall is 4\%, 6\% and 11\%. Only E3a moves towards melanoma. So a darker image does \emph{not} make the models say melanoma, even though melanomas are darker on average.
+\item \textbf{Zoom blur, JPEG compression and low contrast} change little (at most 4 points of extra error, except E3a under low contrast).
+\end{itemize}
+In short, the shift of E1b towards melanoma under corruption comes from noise and text, not from dark corners or low brightness.
+
+\paragraph{ConvNeXt-Tiny (E2).}
+E2 does not show the noise problem of E1b.
+Under shot noise its extra error is 13 points (E1b: 54), and it does not move towards melanoma.
+Under text it loses fewer points of accuracy than the ResNet-50 runs (extra error 19 against 30--34).
+Its weak point is pixelation: the drop in balanced accuracy is 23 points, against 9--14 for the ResNet-50 runs.
+E4, the ConvNeXt-Tiny on real 128\,px images, has the same weak point (Section~\ref{sec:cnn-native}).
+So the sensitivity to pixelation seems to come from the network, not from the input size.
+
+\paragraph{black\_corner.}
+This corruption puts one black square into a random corner of the image.
+In the generator the side is 10\%, 15\% and 20\% of 28\,px, so 2, 4 and 5\,px; the drawn rectangle is about $2\times3$, $4\times5$ and $5\times6$\,px, which is 0.8\%, 2.6\% and 3.8\% of the image.
+We found the corner of each image from its black pixels.
+The four corners are used about equally often (1465--1548 images each).
+\begin{center}
+\small
+\begin{tabular}{lcccc}
+\toprule
+ & E1 & E1b & E3a & E3b \\
+\midrule
+error, clean                      & 25.2\% & 25.7\% & 40.4\% & 38.2\% \\
+error, sev.\ 1/2/3 (\%) & 25.2/25.7/26.5 & 26.2/27.6/28.5 & 55.3/69.1/78.8 & 38.0/36.2/37.6 \\
+changed, sev.\ 3 & 10\% & 16\% & 65\% & 15\% \\
+bal.\ acc.\ drop (points) & 3.5 & 12.7 & 35.1 & 4.0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The four runs react in four different ways, although they share the data and three of them share the architecture and input size:
+\begin{itemize}
+\item \textbf{E1} is almost robust. The error grows by 1.3 points at severity 3. The melanoma share grows a little (12.6\% to 14.5\%; 95\% bootstrap CI of the change: +0.9 to +2.8 points).
+\item \textbf{E1b} keeps its error (+2.8 points), but loses 12.7 points of balanced accuracy. The cause is the \emph{top-left} corner. With a top-left square, the share of nv predictions is 84\%, 95\% and 96\% for severities 1--3 (clean: 68\%). With the other three corners it stays at 66--79\%. Most of the changes are melanoma, benign keratosis, basal cell carcinoma and actinic keratosis turning into nv; at severity 3, 85 melanomas that were predicted correctly on clean images become nv. Because the lost images are from the small classes, the error rate barely moves, but the balanced accuracy drops.
+\item \textbf{E3a} (class weights) breaks down. The error grows from 40\% to 79\% at severity 3, and 87\% of all images are called melanoma (clean: 23\%). This also depends on the corner: with a top-left square, 99.9\% of images become melanoma; top-right 83\%; bottom-left and bottom-right about 50--55\%. Its melanoma recall becomes 96\%, but only because nearly everything is melanoma.
+\item \textbf{E3b} (balanced sampler) is robust; the error even falls a little. The melanoma share grows slowly with the size of the square (17.1\% clean, 23.2\% at severity 3; CI of the change at severity 3: +4.9 to +7.3 points).
+\end{itemize}
+Figure~\ref{fig:black-corner-examples} shows examples of both failures: E1b melanomas that become nv with a top-left square, and E3a nevi that become melanoma with 100\% confidence with a top-right square.
+
+\textit{Is this a learned shortcut?}
+We think not.
+In train, a black corner patch almost never occurs: no train image has a pure-black $2\times2$ corner, and only 1--3 per corner have one with all pixels at most 20 of 255, so the models could not learn ``black corner $\to$ class'' from the data.
+Also, the direction differs between runs trained on the same data: E1b goes to nv, E3a to melanoma, E1 and E3b barely move.
+A shortcut learned from the data would push all runs the same way.
+This looks more like unstable behaviour on an input the models have never seen, and it depends on training details (class weights, sampler, input size).
+Why the top-left corner matters most for two runs, we do not know.
+One guess is the asymmetric padding of strided convolutions in ResNet, which treats the top-left border differently; we did not test this.
+
+\textit{Black corner versus vignette.}
+The black\_corner benchmark does not test the vignette shortcut of Section~\ref{sec:cnn-vignette}.
+A real vignette is a soft dark ring in all four corners; here we have one small, sharp, pure-black square.
+The effects are also different: the vignette pushes E1 towards melanoma, while the black square pushes E1b towards nv and leaves E1 almost unchanged.
+So a good score on black\_corner does not mean that a model is free of the vignette shortcut.
+
+\subsection{Real 128\,px images (E4)}
+\label{sec:cnn-native}
+
+All our runs above use $28\times28$ images, and the ``128 up'' runs only upscale them.
+The team branches use the real 128\,px DermaMNIST release and a different recipe.
+To see what more image detail gives, we ran ConvNeXt-Tiny in that setting (E4).
+We also ran three team runs on the same laptop GPU, so we can compare with them.
+
+\paragraph{Team recipe.}
+The loss is cross-entropy with label smoothing, and the optimizer is AdamW with a fixed learning rate of $10^{-4}$ and weight decay of $0.05$.
+There is no augmentation.
+Instead, a weighted random sampler draws each training image with weight $1/\sqrt{n_c}$, where $n_c$ is the size of its class.
+Optuna runs 15 trials with 5-fold cross-validation and the inverse-support-weighted F1. It searches head depth and width, dropout and batch size, but the pretrained models in these branches do not use the first three, so in practice only the batch size is searched.
+As in our runs, the final model uses test for early stopping, and val is the hold-out set.
+
+\paragraph{Two splits.}
+HAM10000 often has several photos of the same lesion, and the official split puts some of them in different splits.
+The team's lesion-clean split moves every photo of such a lesion to train.
+It has 8215 train, 1227 test and 573 val images, instead of 7007, 2005 and 1003.
+Runs on the official split can be compared with our runs above; runs on the lesion-clean split can only be compared with each other.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{llcccccc}
+\toprule
+ & & \multicolumn{2}{c}{macro F1} & \multicolumn{2}{c}{balanced acc.} & \multicolumn{2}{c}{micro acc.} \\
+Model, recipe & Split & val & test & val & test & val & test \\
+\midrule
+ConvNeXt-Tiny (E2), 128 up, our recipe & official & 0.592 & 0.594 & 0.599 & 0.590 & 0.778 & 0.778 \\
+ResNet-18, sampler + CE & official & 0.716 & 0.726 & 0.670 & 0.677 & 0.842 & 0.857 \\
+\midrule
+ResNet-18, augm.\ + focal loss & lesion-clean & 0.547 & 0.574 & 0.509 & 0.551 & 0.860 & 0.848 \\
+ResNet-18, sampler + CE & lesion-clean & 0.619 & 0.661 & 0.568 & 0.600 & 0.881 & 0.896 \\
+ConvNeXt-Tiny, sampler + CE (E4) & lesion-clean & \textbf{0.771} & \textbf{0.783} & \textbf{0.768} & \textbf{0.809} & \textbf{0.918} & \textbf{0.914} \\
+\bottomrule
+\end{tabular}
+\caption{Runs on the real 128\,px images. All rows except E2 use the team recipe or a team branch. Rows in the two blocks use different val and test sets, so compare rows only inside a block. W\&B runs: \texttt{dashing-moon-53}, \texttt{pretty-lion-51}, \texttt{whole-sky-52}, \texttt{rare-bee-54}.}
+\label{tab:cnn-native}
+\end{table}
+
+\paragraph{Real detail helps a lot.}
+On the official split, ResNet-18 with real 128\,px images and the team recipe gets val macro F1 0.716 and balanced accuracy 0.670.
+Our best run, E2, gets 0.592 and 0.599 with a stronger network.
+Two things change here at once, the images and the recipe, so we cannot say how much each one gives.
+But the gap is large, and it shows that our upscaled runs do not show what the network can learn from the real images.
+
+\paragraph{ConvNeXt-Tiny is much better than ResNet-18.}
+On the lesion-clean split, with the same recipe, only the network changes.
+ConvNeXt-Tiny raises val macro F1 from 0.619 to 0.771 and balanced accuracy from 0.568 to 0.768.
+On test the gain is the same size: balanced accuracy 0.600 to 0.809.
+The gain is in the rare classes.
+Val recall for dermatofibroma grows from 0.20 to 0.60, for vascular lesions from 0.43 to 0.86, for actinic keratoses from 0.47 to 0.68, and for melanoma from 0.55 to 0.68, while nv stays at 0.97--0.98.
+The lesion-clean val set is small (573 images), so the per-class numbers are noisy, but all rare classes move in the same direction.
+
+\textit{Later correction (E4s, E7).} This comparison uses one seed per network and no augmentation, and ResNet-18 turned out to be very sensitive to both.
+Over three seeds without augmentation, ResNet-18 gets val macro F1 0.619, 0.626 and 0.724 (mean 0.656), and ConvNeXt-Tiny 0.758 on average, so the gap is about 0.10, not 0.15.
+With flips and turns for both networks, the gap shrinks to 0.035: ResNet-18 0.772, ConvNeXt-Tiny 0.807 (balanced accuracy 0.751 against 0.796).
+So most of the gain of ConvNeXt-Tiny over ResNet-18 in the table above comes from overfitting that ResNet-18 suffers more from, and augmentation removes most of it.
+ConvNeXt-Tiny is still better, but the difference is much smaller than this paragraph first suggested.
+
+\paragraph{Overfitting.}
+All three runs with the sampler reach a train macro F1 of 0.99 or more, against 0.62--0.77 on val.
+The sampler shows the same rare images many times, and without augmentation the network learns them by heart.
+Early stopping on test loss limits this, but the gap is still large.
+
+\paragraph{The split matters.}
+ResNet-18 with the team recipe gets val balanced accuracy 0.670 on the official split and 0.568 on the lesion-clean split.
+The val sets are different, so this is not a clean comparison.
+But it agrees with the idea that photos of the same lesion in train and test make the official scores too high.
+
+\paragraph{Corrupted images.}
+The team benchmark uses the 2005 official test images.
+On the lesion-clean split, 778 of them are in train, so the benchmark score of these runs is too good.
+We therefore count the errors only on the 1227 images that are in the lesion-clean test set.
+The difference is large: on all 2005 images E4 has 5.5\% clean error and 91.2\% balanced accuracy, on the 1227 held-out images 8.6\% and 80.9\%.
+
+On the held-out images, with all corruptions and severities pooled, E4 has 14.4\% error and 63.7\% balanced accuracy.
+ResNet-18 with the same recipe has 16.5\% and 41.7\%.
+Both lose about the same amount of balanced accuracy (17.2 and 18.3 points), but E4 starts from a much higher level and stays there.
+
+Per corruption type the picture is mixed (Figure~\ref{fig:native-heatmap}):
+\begin{itemize}
+\item E4 is more robust to blur, low brightness and impulse noise. For impulse noise its drop is 22 points against 44, for motion blur 13 against 24.
+\item E4 is less robust to pixelation (drop of 43 against 18 points), shot noise (46 against 37) and zoom blur and JPEG (9 and 8 against 4 and 3). Under pixelation it predicts nv for 17\% more images. One possible reason is that E4 uses fine detail of the real images more, and pixelation removes this detail. We did not test this.
+\item Under noise and pixelation both models move towards nv, as E1 did at 28\,px.
+\item The black corner has almost no effect on either model (drop below 4 points).
+\end{itemize}
+
+\subsection{Seeds, augmentation and sampler (E4s--E7)}
+\label{sec:cnn-seeds}
+
+After E4 we ran the team recipe with three seeds (7, 8, 9) for every setting, so that we can compare settings with the seed spread in mind.
+Table~\ref{tab:cnn-seeds} shows all these runs; the hypotheses and details are in the journal.
+
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lllccccccc}
+\toprule
+ & & & \multicolumn{5}{c}{mean of 3 seeds} & \multicolumn{2}{c}{mean of 3 runs} \\
+\cmidrule(lr){4-8}\cmidrule(lr){9-10}
+ID & Model & Setting & val F1 & val bacc & test F1 & gap & mel AUC & val F1 & mel found \\
+\midrule
+E4s & ConvNeXt-T & no augm. & 0.758\,$\pm$\,0.015 & 0.735 & 0.756 & 0.22 & 0.919 & 0.769 & 14 (8) \\
+E4a & ConvNeXt-T & flips, turns & \textbf{0.807\,$\pm$\,0.030} & \textbf{0.796} & \textbf{0.802} & \textbf{0.15} & 0.950 & \textbf{0.836} & 17 (6) \\
+E5  & ConvNeXt-T & + crop, light & 0.754\,$\pm$\,0.033 & 0.756 & 0.750 & 0.16 & 0.965 & 0.780 & 14 (4) \\
+E6b & ConvNeXt-T & no sampler & 0.765\,$\pm$\,0.015 & 0.750 & 0.790 & 0.18 & 0.966 & 0.780 & 14 (10) \\
+E6c & ConvNeXt-T & no sampler, weights & 0.777\,$\pm$\,0.008 & 0.787 & 0.791 & 0.16 & \textbf{0.974} & 0.803 & 17 (10) \\
+\midrule
+E7  & ResNet-18 & no augm. & 0.656\,$\pm$\,0.059 & 0.607 & 0.674 & 0.34 & 0.908 & 0.695 & 14 (10) \\
+E7  & ResNet-18 & flips, turns & 0.772\,$\pm$\,0.010 & 0.751 & 0.766 & 0.19 & 0.946 & 0.810 & 17 (9) \\
+\bottomrule
+\end{tabular}
+\caption{Runs on real 128\,px images, lesion-clean split, team recipe, seeds 7, 8, 9. F1 is macro F1. ``gap'': train minus val macro F1. ``mel AUC'': melanoma against the rest on val. ``Mean of 3 runs'': the mean of the predicted probabilities of the three seeds. ``mel found'': melanomas found out of 22 in val, with the number of false melanoma flags in brackets. E6b and E6c are (b) and (c) of E6 in the journal; ``weights'' are class weights $1/\sqrt{n_c}$ in the loss. E4s with seed 7 is E4, and E7 without augmentation with seed 7 is the team run in Table~\ref{tab:cnn-native}.}
+\label{tab:cnn-seeds}
+\end{table}
+
+\paragraph{The seed matters.}
+Without augmentation, the seed alone moves val macro F1 by 0.03 for ConvNeXt-Tiny and by 0.10 for ResNet-18.
+So a single run, as in Table~\ref{tab:cnn-native}, can be misleading, and we compare settings by the mean of three seeds.
+
+\paragraph{Flips and turns help, more does not.}
+Flips and $90^\circ$ turns raise the mean val macro F1 of ConvNeXt-Tiny from 0.758 to 0.807 and lower the train--val gap from 0.22 to 0.15 (E4a).
+A random crop and a change of brightness and contrast on top of this (E5) take the score back to the level without augmentation (0.754).
+One possible reason is that the crop cuts away part of the lesion border; we did not test this.
+
+\paragraph{The sampler is useful.}
+Without the sampler and with the plain loss (E6b), balanced accuracy falls from 0.796 to 0.750, and micro accuracy does not grow (0.919 against 0.933).
+Class weights in the loss instead of the sampler (E6c) give almost the same balanced accuracy (0.787) and the best melanoma ranking (AUC 0.974), but lower precision for the rare classes and so a lower macro F1 (0.777).
+So the sampler with flips and turns is the best setting we found.
+
+\paragraph{ResNet-18 gains most from augmentation.}
+Flips and turns raise the mean val macro F1 of ResNet-18 from 0.656 to 0.772 and make it much more stable across seeds (std 0.059 to 0.010).
+With augmentation for both networks, ConvNeXt-Tiny is ahead by only 0.035.
+This was the result we did not expect: most of the large gap in Table~\ref{tab:cnn-native} came from overfitting, not from the network.
+
+\paragraph{Ensembles.}
+The mean of the three runs is better than the mean run in every setting, by 0.01 to 0.04 of val macro F1.
+The best model of this part is the mean of the three E4a runs: val macro F1 0.836, balanced accuracy 0.831, 17 of 22 melanomas.
+We chose it by val, so its val scores are a little too good; on test it gets macro F1 0.847 and balanced accuracy 0.836.
+Section~\ref{sec:cnn-errors-ens} analyses its errors.
+
+\subsection{Error analysis of E1}
+\label{sec:cnn-errors}
+
+We first analyse E1, the first model of this part. Section~\ref{sec:cnn-errors-e4} repeats the analysis for E4, the best model.
+
+\paragraph{Confusion matrix.}
+Figure~\ref{fig:e1-confusion} shows the val confusion matrix.
+E1 makes 263 errors on 1003 val images.
+Most of them (170, or 65\%) are between the three pigmented classes: nv, melanoma and benign keratosis.
+The most serious error is melanoma predicted as nv: 34\% of the melanomas are missed this way.
+Dermatofibroma has the lowest recall (0.33), and its errors go to actinic keratoses, basal cell carcinoma and nv.
+Figure~\ref{fig:e1-typical} shows typical errors.
+
+\paragraph{Error taxonomy.}
+We took a random sample of 60 val errors (seed 42) and put each error into one kind.
+We checked the kinds in a fixed order: image quality first, then artifacts, then colour; the other errors were split by the model confidence $p$ of the predicted class.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lp{7.6cm}rc}
+\toprule
+Kind & Definition & Count & median $p$ \\
+\midrule
+Ambiguous, unsure     & lesion is visible, model is not sure ($p<0.5$) & 17 (28\%) & 0.43 \\
+Look-alike, confident & lesion is visible, the classes look similar (pigmented: nv, mel, bkl; pink: akiec, bcc, bkl), $p\ge0.5$ & 16 (27\%) & 0.61 \\
+Image quality         & lesion hardly visible (9), low contrast or blur (3), lesion larger than the frame (3) & 15 (25\%) & 0.48 \\
+Artifact              & dark corners from the dermatoscope (6), several lesions in one image (3) & 9 (15\%) & 0.47 \\
+Colour cue            & dark blue-purple round nv predicted as vascular lesion & 3 (5\%) & 0.84 \\
+\bottomrule
+\end{tabular}
+\caption{Error kinds in a random sample of 60 val errors of E1. The kinds were set by eye on $28\times28$ images; we are not dermatologists.}
+\label{tab:taxonomy}
+\end{table}
+
+Half of the errors (55\%) are look-alike or ambiguous cases.
+These are hard even for a person at $28\times28$.
+A quarter of the errors come from image quality: at this size, a small or light lesion is only a few pixels.
+
+\paragraph{Result we did not expect.}
+The most confident errors are not the hard cases.
+Three nevi that are dark, round and blue-purple were predicted as vascular lesions with high confidence (0.53, 0.84 and 0.92).
+These images have a clear lesion and a clean background.
+Our explanation: vascular lesions in train are red to purple, and there are only 99 of them.
+With so few examples, the model seems to learn ``dark purple colour'' as the cue for this class, not the lesion structure.
+This is a shortcut in the sense of our track.
+
+\paragraph{Dark corners.}
+In the error sample, 6 of 60 errors (10\%) had dark corners from the round dermatoscope lens.
+This led to the analysis in Section~\ref{sec:cnn-vignette}.
+
+\subsection{Error analysis of E4 (one run)}
+\label{sec:cnn-errors-e4}
+
+E4 (ConvNeXt-Tiny on real 128\,px images, Section~\ref{sec:cnn-native}) was our best single run when we did this analysis. The best model of this part is now the E4a ensemble; Section~\ref{sec:cnn-errors-ens} repeats the analysis for it.
+We repeat the analysis on its val set: 573 images of the lesion-clean split, none of them used for tuning or early stopping.
+The set is small, so we look at all 47 errors, not at a sample.
+
+\paragraph{Confusion matrix.}
+Figure~\ref{fig:e4-confusion} shows the val confusion matrix.
+As for E1, most errors (28 of 47, or 60\%) are between the three pigmented classes: nv, melanoma and benign keratosis.
+Benign keratosis is now the weakest large class: its recall is 0.62, and 9 of 50 cases are called nv.
+Melanoma predicted as nv is still the most serious error: 5 of 22 melanomas (23\%) are missed this way.
+For E1 it was 34\%, but on a different val set.
+
+\paragraph{The model is sure when it is wrong.}
+This is the main difference from E1.
+Only 3 of the 47 errors have a confidence $p$ of the predicted class below 0.5. For E1, the median $p$ of most error kinds was below 0.5 (Table~\ref{tab:taxonomy}).
+The median $p$ is 0.80 for errors and 0.91 for correct answers, so the confidence hardly tells them apart.
+All five missed melanomas are called nv with $p$ between 0.89 and 0.94 (Figure~\ref{fig:e4-errors}).
+They are large, dark and irregular lesions.
+For a screening tool this is dangerous, because a confident ``nv'' would not be sent for a second look.
+
+\paragraph{Is it a calibration problem?}
+We expected that the model is simply too confident, because it overfits.
+This is wrong.
+On val the mean confidence is 0.88 and the accuracy is 0.92, so on average the model is a little \emph{under}-confident (ECE 0.070).
+Label smoothing pushes all $p$ down, so this is not a surprise.
+Temperature scaling, fitted on test, gives $T=0.80$ and lowers the val ECE to 0.036 (Figure~\ref{fig:e4-reliability}).
+But $T<1$ makes the scores sharper: the five missed melanomas now get $p(\mathrm{nv})$ between 0.95 and 0.98.
+A temperature does not change the order of the scores, so it cannot move these errors below the correct answers.
+The problem is not the scale of $p$: the model ranks these melanomas as typical nevi.
+A fix must change the model or the data, not the calibration.
+This ranking problem is partly specific to the E4 seed: other runs of the same recipe rank melanoma much better (melanoma AUC 0.92--0.97 against 0.86), and an ensemble helps (E4r in the journal).
+
+\paragraph{Error taxonomy.}
+We put each of the 47 errors into one kind, with the same rules and order as for E1.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lp{7.6cm}rc}
+\toprule
+Kind & Definition & Count & median $p$ \\
+\midrule
+Look-alike, confident & lesion is visible, the classes look similar, $p\ge0.5$ & 27 (57\%) & 0.86 \\
+Image quality         & lesion hardly visible, low contrast or larger than the frame & 12 (26\%) & 0.76 \\
+Artifact              & dark corners from the dermatoscope (3), several lesions in one image (2) & 5 (11\%) & 0.78 \\
+Ambiguous, unsure     & lesion is visible, model is not sure ($p<0.5$) & 3 (6\%) & 0.46 \\
+Colour cue            & as in E1 & 0 & -- \\
+\bottomrule
+\end{tabular}
+\caption{Error kinds of all 47 val errors of E4, set by eye on 128\,px images. We are not dermatologists.}
+\label{tab:taxonomy-e4}
+\end{table}
+
+Compared with E1, the ``unsure'' kind almost disappears (28\% to 6\%), and the confident look-alikes grow (27\% to 57\%).
+So E4 does not make fewer hard cases; it makes the same kind of errors with more confidence.
+The colour cue of E1, dark purple nevi called vascular lesions, does not appear. One possible reason is that with real detail the model does not need colour alone for this class; we did not test this.
+Image quality is still a quarter of the errors, as for E1.
+
+\paragraph{Grad-CAM.}
+The Grad-CAM maps of E4 errors fall on the lesion, not on the corners or the background (Figure~\ref{fig:e4-gradcam}).
+In a melanoma called nv, the peak is on the lighter part of the lesion, not on the dark irregular spot.
+With a $4\times4$ map this is only a rough hint, and four examples are not enough for a conclusion.
+
+\paragraph{Dark corners.}
+3 of 47 errors (6\%) have dark corners from the dermatoscope (E1: 6 of 60, or 10\%).
+We repeated the vignette counterfactual of Section~\ref{sec:cnn-vignette} for E4 on its val and test images (1793 without a vignette), with the same average profile upscaled to 128\,px.
+E4 almost ignores the added vignette: nevi called melanoma go from 1.3\% to 1.7\% (E1: 7\% to 29\%), and the melanoma recall does not change (73.6\%).
+The control (same darkening over the whole image) changes about as much.
+So the best model does not use the vignette as a cue for melanoma.
+Two cautions: the profile is upscaled from $28\times28$, so it is softer than a real 128\,px vignette; and only 7 of the 1800 val and test images have a real vignette, so we cannot do the ``remove'' test (next paragraph explains why).
+
+\paragraph{Where did the vignettes go?}
+In the official split, 67 val and test images have a vignette; in the lesion-clean split only 7 do.
+The reason: 96\% of the 203 vignette images belong to a lesion with several photos, against 45\% of all images.
+The lesion-clean split moves every such lesion that crosses splits to train, so 196 of the 203 vignette images end up in train.
+This means that in the official split, a vignette image in val or test often has a twin of the same lesion in train.
+Part of the vignette effect on E1 may come from this: the model may recognise the lesion, not only the dark corners.
+The counterfactual test still holds, because it changes only the corners of images without a vignette.
+
+\subsection{Error analysis of the E4a ensemble, the best model}
+\label{sec:cnn-errors-ens}
+
+The analysis above is on E4, one run with seed 7.
+Later we found a better model: the mean of the three E4a runs (E4a and E4r in the journal). We chose it by val, our hold-out set, so its val scores are a little optimistic; on test, our tuning set, it is as good as the mean of all six runs (macro F1 0.847 against 0.853, balanced accuracy 0.836 against 0.832).
+E4 also turned out to be the run that ranks melanoma worst.
+So we repeated the main checks on the ensemble, on the same 573 val images.
+
+\paragraph{Fewer errors of the same kind.}
+The ensemble makes 31 errors instead of 47 (Figure~\ref{fig:e4a-ens}).
+It fixes 19 errors of E4 and makes 3 new ones; 28 errors are the same.
+About half of the errors (15 of 31) are still between nv, melanoma and benign keratosis.
+Benign keratosis gains the most: its recall grows from 0.62 to 0.82, and only 4 of 50 cases are called nv (E4: 9).
+The weakest class is now actinic keratosis (recall 0.63); 5 of its 19 cases are called benign keratosis.
+
+\paragraph{Low confidence now warns about errors.}
+The main problem of E4 was that it was sure when it was wrong.
+In the ensemble, only 5 of the 31 errors have a confidence above 0.8 (E4: 24 of 47).
+The median confidence is 0.59 for errors and 0.92 for correct answers (E4: 0.80 and 0.91).
+So in the ensemble a low confidence marks many of the errors, and such images could be sent for a second look.
+The three runs often disagree on the hard images: they give different classes for 16 of the 31 errors, but only for 6\% of the correct answers. The mean of their scores is then lower: the median confidence is 0.51 for errors where the runs disagree, and 0.79 where they agree.
+
+\paragraph{Missed melanomas.}
+The ensemble finds 17 of 22 melanomas (E4: 15).
+All five missed melanomas are also errors of E4; there is no new miss.
+Two of the five melanomas that E4 called nv are now found, with $p(\mathrm{mel})$ 0.59 and 0.47.
+The other three are still called nv, with $p(\mathrm{nv})$ 0.78--0.92 and $p(\mathrm{mel})$ only 0.02--0.07.
+These three are hard for every run, not only for seed 7, so the ranking problem is smaller but not gone.
+
+\paragraph{Typical errors.}
+Figure~\ref{fig:e4a-ens-typical} shows three examples of each of the four most common confusions on val and test: melanoma called nv (15), nv called benign keratosis (11), benign keratosis called nv (10), and nv called melanoma (10).
+
+\paragraph{Error taxonomy.}
+Val has only 31 errors, so we pooled the errors on val and test: 106 errors (31 and 75).
+Test was used for early stopping, so its errors are on a tuning set; for the kinds of errors this should not matter.
+We used the same kinds and the same order as for E1 and E4: image quality first, then artifacts, then colour; the other errors are split by the confidence $p$.
+The kinds were proposed by the LLM from the 128\,px images. \todo{Yuliia: check the kinds in results/e4a\_ens\_errors/errors.csv against sheet\_1--9.png; then write ``and checked by us''.}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lp{6.6cm}rcc}
+\toprule
+Kind & Definition & Count & median $p$ & runs disagree \\
+\midrule
+Look-alike, confident & lesion is visible, the classes look similar, $p\ge0.5$ & 39 (37\%) & 0.78 & 23\% \\
+Image quality & lesion larger than the frame (17), lesion hardly visible or low contrast (21) & 38 (36\%) & 0.55 & 63\% \\
+Artifact & hair (5), dark corners (5), several lesions (5), pen mark (2) & 17 (16\%) & 0.51 & 65\% \\
+Ambiguous, unsure & lesion is visible, $p<0.5$ & 9 (8\%) & 0.46 & 100\% \\
+Colour cue & blue-grey or dark purple nevi called bcc or vascular lesion & 3 (3\%) & 0.40 & 100\% \\
+\bottomrule
+\end{tabular}
+\caption{Error kinds of all 106 val and test errors of the E4a ensemble, set by eye on 128\,px images; we are not dermatologists. ``Runs disagree'': share of errors where the three runs predict different classes. File \texttt{results/e4a\_ens\_errors/errors.csv}.}
+\label{tab:taxonomy-ens}
+\end{table}
+
+Three things are new compared with E4.
+First, image quality is now as common as the look-alikes (36\% against 26\% for E4).
+The ensemble removed many confident look-alike errors, so the errors that are left are more often the images that are hard for any model: lesions cut by the frame or with very low contrast.
+Second, the two main kinds behave differently.
+In confident look-alikes the three runs mostly agree (only 23\% disagree): all runs make the same mistake, so an ensemble cannot fix it.
+In image-quality and artifact errors the runs disagree in about two thirds of the cases: these errors are more random, and they come with a lower confidence.
+Third, most missed melanomas are look-alikes (15 of 26 melanoma errors) or quality problems (9 of 26).
+So the melanomas the ensemble misses are mostly clear images that look like a benign lesion, not bad photos.
+
+Two small observations, too few for a conclusion.
+One test nevus with a pen circle around it is called melanoma ($p=0.51$), which fits the pen-mark effect of Winkler et al.\ (Section~\ref{sec:cnn-artifacts}).
+The colour cue of E1 is still there in three cases: a dark purple nevus called a vascular lesion, and two photos of one blue-grey nevus called basal cell carcinoma.
+Two photos of the same lesion are counted twice here (also one bcc called melanoma), because the lesion-clean split keeps all photos of a lesion in one split.
+
+\paragraph{Grad-CAM.}
+Figure~\ref{fig:e4a-ens-gradcam} shows Grad-CAM for the ensemble: for each image, the mean of the maps of the three runs, for the class the ensemble predicts.
+For six correct val predictions, one per class, the hot area is on the lesion in all six.
+For six wrong ones, it is also on the lesion in four.
+In two errors (a melanoma and a benign keratosis, both called nv) the hot area is a band that reaches the left border of the image.
+With a $4\times4$ map, one cell covers a quarter of the image side, so this is only a rough hint, and 12 images are too few for a conclusion.
+We see no sign that the ensemble looks at the corners.
+
+\paragraph{Calibration.}
+The ensemble is a little more under-confident than E4 (ECE 0.083 against 0.070), because the mean of three runs has lower peaks.
+Temperature scaling, fitted on test, gives $T=0.67$ and lowers the val ECE to 0.011 (E4 after scaling: 0.036).
+
+\paragraph{Dark corners.}
+We repeated the vignette counterfactual on the ensemble (same 1793 images without a vignette, same profile).
+As E4, the ensemble does not use the vignette as a cue for melanoma.
+With the added vignette, nevi called melanoma go from 0.7\% to 1.6\%, but the control (the same darkening over the whole image) gives 1.4\%.
+Melanoma recall changes from 71.4\% to 72.5\% (control: 76.9\%).
+The largest change is in benign keratosis: called melanoma 3.3\% before, 7.8\% with the vignette and 8.5\% with the control.
+So this is an effect of a darker image in general, not of dark corners.
+
+\subsection{Artifacts in the data}
+\label{sec:cnn-artifacts}
+
+This is an exploratory analysis of the data, not a planned experiment.
+We used the real 128\,px DermaMNIST release here.
+It has the same images in the same order as the 28\,px release, so the results apply to our runs.
+At 128\,px, hair, rulers and pen marks are visible; at 28\,px most of them are not.
+
+\paragraph{Pen marks.}
+Doctors often draw around a lesion before they remove it.
+In earlier work, a CNN called a lesion melanoma more often when there was a pen mark next to it [Winkler et al., JAMA Dermatology, 2019].
+We searched for such marks in two steps.
+First, we ranked all 10\,015 images by the number of blue-violet pixels outside the lesion and checked the top 60 by eye.
+This gave 5 marks.
+But one of them was only at place 59, so this search missed marks.
+Second, we searched by example: we took the colour of the pixels in the 5 known marks, compared it with the colour of 55 checked images without marks, and ranked all images by the number of pixels with the ``ink'' colour.
+To test this search, we hid each known mark in turn and searched with the colour of the others. With the final version of the search (colour taken from all 10 marks found in the end), each hidden mark came at place 4--37 of 10\,015 (in the first search: 7--59).
+In the search with the colour of the first 5 marks, only 41 images had any ink-coloured pixels, and we checked all of them by eye.
+In total we found 10 images with pen marks (Figure~\ref{fig:pen-marks}).
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+Class & Images with marks & Class size & Share \\
+\midrule
+bcc   & 3 & 514  & 0.58\% \\
+mel   & 1 & 1113 & 0.09\% \\
+bkl   & 1 & 1099 & 0.09\% \\
+nv    & 5 & 6705 & 0.07\% \\
+akiec, df, vasc & 0 & 584 & 0\% \\
+\midrule
+All   & 10 & 10\,015 & 0.10\% \\
+\bottomrule
+\end{tabular}
+\caption{Blue-violet pen marks found in DermaMNIST (all splits).}
+\label{tab:pen-marks}
+\end{table}
+
+Pen marks are very rare: 0.1\% of the images.
+So they cannot explain a large part of the accuracy of our models.
+Basal cell carcinoma has marks about 8 times more often than nv, which is the direction reported by Winkler et al.
+But this is 3 images, and two of them may show the same lesion, so we do not claim an effect.
+Our search finds only blue-violet marks outside the lesion.
+It misses black marks, marks on the lesion and marks of other colours.
+Our first try to find black marks found dark backgrounds and hair instead.
+
+Two things in this search did not go as we first thought.
+After the first step, we concluded that the marks were almost only on nv.
+The second search changed this: 3 of the 5 new marks are on bcc.
+Also, some candidates that looked like marks in small previews were threads or fibres when we looked at them in full size.
+
+\paragraph{Dermatoscope vignette: a shortcut to melanoma.}
+\label{sec:cnn-vignette}
+Many dermatoscopes have a round lens, so the four corners of the photo are dark (Figure~\ref{fig:vignette-examples}).
+We call this the \emph{vignette}.
+It is a property of the camera, not of the lesion.
+
+\textit{Detection.}
+On the 128\,px images we compared the brightness of each corner ($10\times10$ px) with a ring inside the lens.
+An image has a vignette if even its brightest corner is below 75\% of the ring brightness.
+We need all four corners: one dark side is usually the background behind the body, not the lens.
+We checked the threshold by eye on samples above and below it.
+This gives 203 images (2.0\%), in the same share in train, test and val.
+
+\textit{The vignette goes with melanoma.}
+The vignette is in 4.1\% of melanomas, 3.1\% of benign keratoses and 1.7\% of nevi (Table~\ref{tab:vignette-classes}).
+Among images with a vignette, 23\% are melanoma, against 11\% in the whole data set.
+The odds of melanoma are 2.4 times higher with a vignette (Fisher test, $p=2\cdot10^{-6}$).
+A likely reason is that the images come from different clinics and cameras, and one source has both more melanomas and a round lens.
+We cannot check this, because DermaMNIST has no source label.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Class & With vignette & Class size & Share & Odds ratio ($p$) \\
+\midrule
+mel   & 46  & 1113 & 4.1\% & 2.40 ($2\cdot10^{-6}$) \\
+bkl   & 34  & 1099 & 3.1\% & 1.65 (0.01) \\
+nv    & 115 & 6705 & 1.7\% & 0.64 (0.002) \\
+bcc   & 6   & 514  & 1.2\% & 0.56 (0.2) \\
+df, akiec, vasc & 2 & 584 & 0.3\% & -- \\
+\midrule
+All   & 203 & 10\,015 & 2.0\% & \\
+\bottomrule
+\end{tabular}
+\caption{Images with a dermatoscope vignette, per class (all splits). Odds ratio: odds of the class with a vignette against without (Fisher exact test).}
+\label{tab:vignette-classes}
+\end{table}
+
+\textit{Errors on images with a vignette.}
+On val, E1 makes errors on 50\% of the 24 images with a vignette, against 26\% of the other images (bootstrap 95\% CI of the difference: $+4$ to $+45$ points).
+On val and test together (67 against 2941 images) it is 34\% against 25\% (CI $-2$ to $+21$ points).
+E1b (128\,px input) shows the same pattern: 46\% against 24\% on val (CI $+2$ to $+43$), and 39\% against 25\% on val and test (CI $+2$ to $+26$).
+This comparison alone does not show a shortcut: images with a vignette have more melanomas, and melanoma is a hard class anyway.
+
+\textit{Counterfactual test.}
+To find out whether the vignette itself changes the prediction, we changed only the corners and kept the lesion.
+We measured the average darkening profile of the 203 real vignettes at $28\times28$ and multiplied it into the 2941 val and test images without a vignette (Figure~\ref{fig:vignette-cf}).
+As a control, we darkened the same images by the same mean amount, but evenly over the whole image.
+We also did the opposite: in the 67 images with a vignette, we filled the dark corners with the skin colour.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lccc|ccc}
+\toprule
+ & \multicolumn{3}{c|}{E1 (28\,px input)} & \multicolumn{3}{c}{E1b (128\,px input)} \\
+Val + test & Orig. & + vignette & Control & Orig. & + vignette & Control \\
+\midrule
+Predicted as mel, all clean images & 12.9\% & \textbf{31.5\%} & 15.1\% & 14.0\% & \textbf{33.0\%} & 19.4\% \\
+Predicted as mel, true nv          & 7.3\%  & \textbf{28.6\%} & --     & 7.2\%  & \textbf{20.9\%} & -- \\
+Mel recall (true mel)              & 48.4\% & 65.9\% & --     & 51.9\% & 74.1\% & -- \\
+Error rate, all clean images       & 25.3\% & 42.6\% & 26.0\% & 24.9\% & 35.3\% & 27.2\% \\
+Predictions that changed           & --     & 36.3\% & 10.1\% & --     & 24.8\% & 10.1\% \\
+\midrule
+ & Orig. & -- vignette & & Orig. & -- vignette & \\
+\midrule
+Predicted as mel, images with vignette & 20.9\% & 10.4\% & & 34.3\% & 19.4\% & \\
+Error rate, images with vignette       & 34.3\% & 43.3\% & & 38.8\% & 41.8\% & \\
+\bottomrule
+\end{tabular}
+\caption{Counterfactual test of the vignette. Only the corners are changed. ``+ vignette'': 2941 clean val and test images with the average real vignette added. ``Control'': the same mean darkening spread evenly over the image. ``-- vignette'': 67 images with a real vignette, corners filled with the skin colour. Both models get the same $28\times28$ input; E1b upscales it to 128\,px inside the network.}
+\label{tab:vignette-cf}
+\end{table}
+
+The effect is large (Table~\ref{tab:vignette-cf}).
+When we add a vignette, the share of nevi called melanoma grows four times, from 7\% to 29\%, and the error rate grows from 25\% to 43\%.
+The control changes much less (13\% to 15\% melanoma), so the effect does not come from a darker image in general, but from dark corners.
+When we remove the vignette, melanoma predictions drop by half (21\% to 10\%).
+E1b, which sees the same images upscaled to 128\,px, reacts in the same way: melanoma predictions for nevi grow from 7\% to 21\%, and they drop from 34\% to 19\% when the vignette is removed.
+Its effect is a little smaller (25\% of predictions change, against 36\% for E1), but the larger input does not remove the shortcut.
+With a stronger, black vignette (an upper bound), E1 calls 24\% and E1b 28\% of the nevi melanoma.
+
+Two results show that the model uses the vignette as a cue for melanoma.
+First, the vignette \emph{helps} the melanoma recall: it grows from 48\% to 66\% when we add a vignette.
+Second, removing the vignette makes the error rate \emph{higher} (34\% to 43\%): on these images, some correct melanoma predictions depended on the corners.
+So part of the melanoma accuracy is ``right for the wrong reason''.
+This is a direct answer to our track question: the model looks at the camera, not only at the lesion.
+At $28\times28$ the lesion detail is weak, and dark corners are one of the clearest signals in the image, so it is not surprising that the model uses them.
+
+\textit{Limits of this test.}
+The added vignette is an average profile; real vignettes differ in size and sharpness, and our profile has a small visible step at the edge of the lens.
+The filled corners have one flat colour, which also never occurs in real images.
+The test changes the input outside the training distribution, so the size of the effect is an upper bound for real images; its direction is the main result.
+The first Grad-CAM maps of E1b point the same way (see the Grad-CAM paragraph below), but they are not yet checked on images with a vignette.
+
+\paragraph{Same lesion in several images.}
+HAM10000 has about 7\,500 lesions for 10\,015 images, so some lesions have more than one photo.
+During the pen-mark search we saw near-identical images of the same lesion (Figure~\ref{fig:duplicates}).
+Some pairs are inside one split (two bcc images in test, two in train).
+One melanoma is in both train and test.
+Such pairs across splits make the scores too high: the model can recognise a lesion it has seen, not the class.
+Train and test are our tuning sets, so this makes the test scores more optimistic.
+If such pairs also exist between train and val, part of our hold-out accuracy is not real.
+We did not need an image search for this: the lesion-clean split (Section~\ref{sec:cnn-native}) uses the lesion IDs of HAM10000.
+They show that in the official split, 348 of the 1003 val images (35\%) and 693 of the 2005 test images (35\%) show a lesion that is also in train.
+So E1--E3b, which use the official split, have optimistic val scores too, not only test scores.
+E4 uses the lesion-clean split, where no lesion is in two splits.
+
+\paragraph{Grad-CAM.}
+For E1 the Grad-CAM maps are empty (Figure~\ref{fig:e1-gradcam}), because the last feature map is $1\times1$ at $28\times28$.
+This is why we added the 128\,px runs.
+For E1b the last feature map is $4\times4$, and the maps are not empty any more (Figures~\ref{fig:e1b-gradcam-correct} and~\ref{fig:e1b-gradcam-incorrect}).
+In most of the 8 examples the hot area is on the lesion.
+There are two exceptions.
+In a correct melanoma, the strongest spot is in the bottom-right corner, on skin, not on the lesion.
+In a nevus called melanoma, a large part of the heat is on the bottom edge of the image.
+Both fit the vignette result: the model uses the image border for melanoma.
+But 8 images is too few for a conclusion, and a $4\times4$ map is coarse: one cell covers a quarter of the image side.
+\todo{Grad-CAM on images with a real vignette, and on more examples}
+
+\subsection{Limitations}
+
+\begin{itemize}
+\item E1--E3b and E4p were trained once with one seed. E4, E4a, E5, E6 and E7 have three seeds each. For E4 the seed alone moves val macro F1 by up to 0.03 and balanced accuracy by up to 0.055, so smaller differences between our runs can be noise.
+\item E1b, E2, E3a and E3b use upscaled $28\times28$ images, not the real 128\,px DermaMNIST. Only E4 uses the real images, and it also uses a different recipe and split, so its gain over E2 mixes three factors.
+\item E1b, E3a and E3b reuse the optimizer settings tuned for E1 at 28\,px. These settings may not be the best for 128\,px.
+\item ConvNeXt-Tiny had a smaller search than ResNet-50 (6 trials instead of 10), so the comparison is not fully fair to it.
+\item The error kinds were set by eye by non-experts on small images.
+\item DermaMNIST does not split images by lesion: in the official split, 35\% of val and 35\% of test images show a lesion that is also in train. The scores of E1--E3b are too high; E4 uses the lesion-clean split.
+\item The pen-mark search finds only blue-violet marks outside the lesion. The counts in Table~\ref{tab:pen-marks} are a lower bound.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\appendix
+
+\section{Experiment journal: pretrained CNNs and imbalance}
+\label{app:journal-cnn}
+
+\paragraph{E1: ResNet-50, $28\times28$.}
+\textit{Hypothesis.} A deeper pretrained network learns better features for the rare classes. We expect a higher macro F1 than ResNet-18, and about the same micro accuracy.
+\textit{What we ran.} ResNet-50, full fine-tuning, Optuna 10 trials with 3-fold CV on train and test, up to 30 epochs per fold. W\&B run \texttt{amber-shape-25}.
+\textit{Result.} Val macro F1 0.542 (ResNet-18: 0.486), balanced accuracy 0.556 (0.484), micro accuracy 0.738 (0.769). Grad-CAM maps are empty.
+\textit{Conclusion.} The hypothesis holds for the rare classes, but micro accuracy drops. Depth moves errors from rare classes to nv. We need a larger input to see where the model looks.
+
+\paragraph{E1b: ResNet-50, $128\times128$.}
+\textit{Hypothesis.} With a $4\times4$ feature map, Grad-CAM maps are not empty any more. Pretrained filters fit a larger input better, so macro F1 stays close to E1 or grows a little. No big gain, because upscaling adds no detail. Error rate on corrupted images stays close to E1 (32\%).
+\textit{What we ran.} As E1, input upscaled to 128\,px, optimizer settings from E1, no new search. W\&B run \texttt{whole-wind-26}.
+\textit{Result.} Val macro F1 0.556 (E1: 0.542), balanced accuracy 0.545 (0.556), micro accuracy 0.759 (0.738). On test, E1 is better (macro F1 0.573 against 0.518). Grad-CAM maps are not empty and mostly fall on the lesion. Error on corrupted test images: 39.0\% (E1: 32.3\%). Training 354 s (E1: 100 s), 11 epochs.
+\textit{Conclusion.} Two of three parts of the hypothesis hold: Grad-CAM works, and F1 stays close to E1. The third part is mixed: by error rate E1b is less robust than E1 (39.0\% against 32.3\%), but by balanced accuracy it is more robust (drop of 13.3 against 19.4 points), because E1 hides its failure by calling corrupted images nv. Under noise and text E1b moves towards melanoma, not towards nv (Section~\ref{sec:cnn-corruption}).
+
+\paragraph{E2: ConvNeXt-Tiny, $128\times128$.}
+\textit{Hypothesis.} Macro F1 close to or a little above E1b. ConvNeXt is stronger on ImageNet, and its $7\times7$ kernels see a wider area, so it may rely less on small local texture and make fewer errors on corrupted images. Risk: a small search on a small dataset.
+\textit{What we ran.} ConvNeXt-Tiny, input upscaled to 128\,px, own Optuna search: 6 trials, 3-fold CV, up to 20 epochs per fold. Best: lr $1.3\cdot10^{-4}$, weight decay $8.5\cdot10^{-5}$, batch size 256. W\&B run \texttt{wandering-serenity-31}.
+\textit{Result.} Val macro F1 0.592 (E1b: 0.556), balanced accuracy 0.599 (0.545), micro accuracy 0.778 (0.759). Test macro F1 0.594 (0.518). It is the best run of this part on five of six columns of Table~\ref{tab:cnn-results}. Val recall: akiec 0.42 (E1b: 0.36), mel 0.60 (0.53), df 0.42 (0.42), nv 0.89 (0.90). Train macro F1 0.79, so the train--val gap is 0.20. Training 895 s (E1b: 354 s), 15 epochs. Error on corrupted test images 30.0\% (E1b: 39.0\%), the lowest of all runs; drop in balanced accuracy 14.6 points (E1b: 13.3). Weak point: pixelation.
+\textit{Conclusion.} The F1 part of the hypothesis holds: ConvNeXt-Tiny is above E1b on val and test, and it improves akiec and melanoma recall while nv recall stays the same (0.89 against 0.90). The robustness part holds by error rate (30.0\% against 39.0\%), and by balanced accuracy E2 is close to E1b. It is much more robust to noise than E1b, but less robust to pixelation.
+
+\paragraph{E3a: class weights in the loss.}
+\textit{Hypothesis.} With weights $N/(K\,n_c)$ in the focal loss, an error on a rare class costs more. Recall grows for dermatofibroma, actinic keratoses and melanoma, and drops for nv. Macro F1 grows, micro accuracy drops a little. The gain may be small, because focal loss already gives more weight to hard examples.
+\textit{What we ran.} As E1b, with class weights (on train: akiec 4.4, bcc 2.8, bkl 1.3, df 12.5, mel 1.3, nv 0.2, vasc 10.1). W\&B run \texttt{copper-blaze-27}.
+\textit{Result.} Val recall: akiec 0.82 (E1b: 0.36), df 0.50 (0.42), mel 0.61 (0.53), nv 0.58 (0.90). Balanced accuracy 0.571 (0.545), macro F1 0.428 (0.556), micro accuracy 0.561 (0.759). Precision for akiec 0.20, for df 0.17. Error on corrupted test images 57.4\%.
+\textit{Conclusion.} The direction is as expected, but the cost is much higher than we thought. Recall moves to the rare classes, but most new rare-class predictions are wrong, so macro F1 falls. Not a useful model.
+
+\paragraph{E3b: balanced sampler.}
+\textit{Hypothesis.} Same direction as E3a. Each class makes about 1/7 of a batch, so rare images repeat many times per epoch. The model can memorise them: we expect a larger gap between train and val, and less gain than E3a.
+\textit{What we ran.} As E1b, with a balanced sampler (sampling with replacement, weight $1/n_c$). W\&B run \texttt{vivid-fog-28}.
+\textit{Result.} Val balanced accuracy 0.593 (E1b: 0.545; only E2 is higher, 0.599), macro F1 0.537 (0.556), micro accuracy 0.632 (0.759). Recall: akiec 0.73, bkl 0.55, vasc 0.79, nv 0.68. Gap between train and val balanced accuracy: 0.16 (E3a: 0.12, E1b: 0.08). Error on corrupted test images 50.9\%.
+\textit{Conclusion.} The overfitting part of the hypothesis holds: the train--val gap is the largest. The ``less gain than E3a'' part fails: the sampler is better than class weights on almost all val metrics. Among the 28\,px and ``128 up'' runs, its balanced accuracy is second only to E2, but at a cost of 13 points of micro accuracy, so the choice between E1b and E3b depends on what matters more: finding rare lesions, or being right on most images.
+
+\paragraph{E4: ConvNeXt-Tiny, real 128\,px images, team recipe.}
+\textit{Why we ran it.} E1b--E3b only upscale $28\times28$ images. We wanted to see what ConvNeXt-Tiny gives with real detail, in the same setting as the team runs. We did not write a hypothesis before this run.
+\textit{What we ran.} ConvNeXt-Tiny on the real 128\,px release, lesion-clean split, weighted random sampler ($1/\sqrt{n_c}$), cross-entropy with label smoothing, AdamW (lr $10^{-4}$, weight decay 0.05). Optuna 15 trials (pruned trials count), 5-fold CV. Best batch size 64. Branch \texttt{chore/convnext-tiny-wrs-ce-loss-128-c}, W\&B run \texttt{rare-bee-54}. The search took about 9 hours on the laptop GPU.
+\textit{Result.} Val macro F1 0.771, balanced accuracy 0.768, micro accuracy 0.918; test 0.783, 0.809 and 0.914. ResNet-18 with the same recipe and split: val 0.619, 0.568 and 0.881. Train macro F1 0.99. On the 1227 held-out benchmark images: error 14.4\% (ResNet-18: 16.5\%), balanced accuracy 63.7\% (41.7\%); it is less robust than ResNet-18 to pixelation and shot noise.
+\textit{Conclusion.} On the same data and recipe, ConvNeXt-Tiny is much better than ResNet-18, mostly on the rare classes (one seed, no augmentation; E7 later showed that with augmentation the gap is only 0.035). It is the best model of this part. It still overfits strongly, as all runs with the sampler do.
+
+\paragraph{E4s: E4 with other seeds.}
+\textit{Hypothesis} (written before the run). All our runs use one seed. We retrain E4 with the same params and seeds 8 and 9 (E4 used seed 7). We expect the spread of val macro F1 to be below 0.03. Then the gap to ResNet-18 (0.15) is far larger than the noise.
+\textit{What we ran.} Same code as stage \texttt{05\_train}, no Optuna. Script \texttt{results/e4\_variants.py}. We also rerun seed 7 to check that the script gives the E4 result.
+\textit{Result.} Seed 7 gives exactly the E4 numbers, so the script is correct. Val macro F1 over seeds 7, 8, 9: 0.771, 0.742, 0.759 (mean 0.758, std 0.015); balanced accuracy 0.768, 0.713, 0.724 (mean 0.735, std 0.029); micro accuracy 0.918, 0.916, 0.914; AUC 0.947, 0.974, 0.981. Seeds 8 and 9 stop earlier (best epoch 3 against 6). A first try of the script with a different batch order but seed 7 gave val macro F1 0.743, so the order of the batches alone moves the score by about 0.03.
+\textit{Conclusion.} The hypothesis holds: the spread of val macro F1 is 0.029 from lowest to highest, far below the 0.12 gap to ResNet-18 (0.619, one seed; E7 later showed that ResNet-18 itself moves by 0.10 between seeds, and the mean gap is about 0.10). But E4 (seed 7) is the luckiest of the three seeds by F1 and balanced accuracy, and the least lucky by AUC. A fair single number for this recipe is val macro F1 $0.76\pm0.02$, not 0.771. Balanced accuracy moves more (std 0.029), because val has only 5--22 images in each rare class.
+
+\paragraph{E4a: E4 with geometric augmentation.}
+\textit{Hypothesis} (written before the run). E4 overfits: train macro F1 0.99 against 0.77 on val. The sampler shows the same rare images again and again. If each image gets a random flip and a random $90^\circ$ turn, the repeated images are not identical any more. A skin lesion has no ``up'', so these changes keep the label. We do not change colour, because colour is a sign of the diagnosis. We expect: train macro F1 below 0.97, early stopping at a later epoch, and val macro F1 not lower than E4 (within the seed spread from E4s).
+\textit{What we ran.} Same params and seed as E4. Augmentation on train only; val and test are never augmented. Script \texttt{results/e4\_variants.py --augment}.
+\textit{Result.} Train macro F1 0.929 (E4: 0.994), so the train--val gap falls from 0.22 to 0.15. Val macro F1 0.777 (E4: 0.771; seed mean 0.758), balanced accuracy 0.779 (0.768), micro accuracy 0.925 (0.918), AUC 0.982 (0.947). Test macro F1 0.809 (0.783). Lowest test loss 0.626 (E4: about 0.645). Best epoch 4 (E4: 6), 9 epochs, 11 minutes.
+\textit{More seeds.} After this result we ran E4a also with seeds 8 and 9. Val macro F1 over seeds 7, 8, 9: 0.777, 0.836, 0.807 (mean 0.807, std 0.030; without augmentation 0.758, std 0.015). Balanced accuracy: 0.779, 0.814, 0.793 (mean 0.795; without 0.735). Test macro F1: mean 0.802 (without 0.756). Train--val gap in macro F1: 0.15 for all three seeds (without: 0.22--0.24). Best epoch: 4, 10, 5 (without: 6, 3, 3).
+\textit{Conclusion.} The hypothesis holds in part: the train--val gap is smaller for all three seeds, and the val scores do not drop. But train macro F1 stays high for seed 8 (0.989), so the smaller gap there comes from a higher val score, not from less memorisation. With three seeds the gain is also clear: every augmented run is better than every run without augmentation on val macro F1, val balanced accuracy and test macro F1. The mean gain is 0.05 of val macro F1 and 0.06 of balanced accuracy, larger than the seed spread. The part about a later stop is mixed: one seed stops later, two do not. Geometric augmentation is the most useful single change we found for E4, and it costs nothing at test time.
+
+\paragraph{E4r: ranking of melanoma, ensemble and threshold.}
+\textit{Why we ran it.} The calibration check showed that the five missed melanomas are a ranking problem: E4 gives them $p(\mathrm{mel})$ of 0.01--0.02. After E4s and E4a we had four trained models of the same recipe, so we asked whether the ranking of melanoma is the same in all of them. This idea came after we saw the val results, so it is an observation, not a tested hypothesis.
+\textit{What we ran.} No new training. For each model we measured the AUC of melanoma against all other classes on val. Ensembles are the plain mean of the probabilities, with no tuned weights. For screening we also tried a rule ``melanoma if $p(\mathrm{mel}) \ge$ threshold'' instead of the most likely class; the threshold is set on test (70 melanomas) to find 90\% of them, then applied to val (22 melanomas). Script \texttt{results/e4\_ranking.py}.
+\textit{Result.} Melanoma AUC on val: E4 (seed 7) 0.863, seed 8 0.940, seed 9 0.953, E4a 0.958; mean of seeds 7--9 0.957. In E4a, two of the five melanomas that E4 missed get $p(\mathrm{mel})$ 0.82 and 0.43. With the most likely class, E4 finds 15 of 22 melanomas. With the threshold, E4 finds 18 of 22 but also flags 64 of the 551 other images; the mean of all six runs finds 18 of 22 and flags only 24. The threshold set for 90\% on test gives 77--95\% on val (E4: 82\%), and all thresholds are low (0.02--0.15). Mean of the three E4a seeds: val macro F1 0.836, balanced accuracy 0.831, melanoma AUC 0.972; with the most likely class it finds 17 of 22 melanomas with only 6 false flags, and with the threshold 19 of 22 with 45 false flags. Mean of all six runs: melanoma AUC 0.968, and with the threshold 18 of 22 with 24 false flags.
+\textit{Conclusion.} E4 ranks melanoma clearly worse than the other runs of the same recipe, so the five confident misses in Section~\ref{sec:cnn-errors-e4} are partly a matter of this one seed. An ensemble removes this seed lottery: its melanoma AUC is close to the best single run. The best model of this part is the ensemble of the three E4a seeds: it is the best on val macro F1 and balanced accuracy (but we chose it by val; on test it ties with the mean of all six runs), and even with the most likely class it finds 17 of 22 melanomas. For screening, a melanoma threshold is more useful than the most likely class: with the ensemble of the three E4a runs it finds one more melanoma than E4 with the same rule (19 against 18) and flags 30\% fewer images (45 against 64); the mean of all six runs finds as many as E4 with 60\% fewer flags (24). With only 22 melanomas in val, one melanoma is 4.5 points, so these numbers are rough.
+
+\paragraph{E4p: linear probe (frozen backbone).}
+\textit{Why we ran it.} E4 trains 28 million weights on about 8\,000 images and overfits. A linear probe trains only one linear layer on frozen ImageNet features, so it cannot memorise the images. It tells us how much fine-tuning really adds. We did not write a hypothesis before this run.
+\textit{What we ran.} ConvNeXt-Tiny with ImageNet weights, frozen; 768 pooled features per image (128\,px, ImageNet normalisation); logistic regression on train. $C$ and class weights chosen on test macro F1. Script \texttt{results/linear\_probe.py}.
+\textit{Result.} Val macro F1 0.605 (E4: 0.771), balanced accuracy 0.565 (0.768), micro accuracy 0.878 (0.918), AUC 0.956 (0.947). Train macro F1 0.85 (E4: 0.99).
+\textit{Conclusion.} Fine-tuning adds about 0.17 of macro F1 and 0.20 of balanced accuracy, so it is worth it, even with the overfitting. The frozen features already separate the classes well by AUC, better than E4 (seed 7), but worse than the other runs of the same recipe (0.972--0.982); what fine-tuning adds is a better decision for the rare classes. The probe is about as good as ResNet-18 fully fine-tuned with the same recipe (val macro F1 0.619).
+\textit{DINOv2.} In the lecture practicum a DINOv2 linear probe beat fine-tuning, so we also probed DINOv2 ViT-S/14 (self-supervised, 384 CLS features, images upscaled from 128 to 224\,px), with the same procedure.
+Val macro F1 0.566, balanced accuracy 0.535, micro accuracy 0.871, but AUC 0.975, higher than E4 (0.947) and close to the best fine-tuned runs (E4a: 0.972--0.982; E4a ensemble: 0.987).
+On test, where $C$ was chosen, macro F1 is 0.702, so the val number for the rare classes is noisy (val has only 5 dermatofibromas and 7 vascular lesions).
+So DINOv2 features rank the classes best, but a linear layer on them does not turn this into good decisions for the rare classes.
+Here fine-tuning wins on F1 and balanced accuracy, unlike in the lecture practicum; a possible reason is that dermoscopy images are far from the natural images DINOv2 was trained on.
+
+\paragraph{E5: stronger augmentation.}
+\textit{Hypothesis} (written before the run). Flips and turns gave E4 about $+0.05$ of val macro F1. Two more changes also keep the label. A random crop of 70--100\% of the image, resized back to 128\,px, changes the scale and the position of the lesion. A random change of brightness and contrast (factor 0.8--1.2) copies the light of different dermatoscopes. We still do not change hue or saturation, because colour is a sign of the diagnosis. The crop also often cuts away dark corners, so the model sees fewer vignettes. We expect: a smaller train--val gap than E4a (below 0.15), and a mean val macro F1 not lower than E4a (0.807), with three seeds.
+\textit{What we ran.} Same as E4a, seeds 7, 8, 9, plus the crop and the light change on train. Script \texttt{results/night\_variants.py --aug strong}.
+\textit{Result.} Val macro F1 over seeds 7, 8, 9: 0.752, 0.723, 0.788 (mean 0.754, std 0.033; E4a: 0.807). Balanced accuracy: mean 0.756 (E4a: 0.796), with a large spread (std 0.062). Test macro F1: mean 0.750 (E4a: 0.802). Train--val gap: 0.16 (E4a: 0.15). Best epoch 4, 5, 5. Melanoma AUC on val: 0.965 for all three seeds (std 0.002; E4a: 0.950, std 0.030). Mean of the three runs: val macro F1 0.780, balanced accuracy 0.772; it finds 14 of 22 melanomas with 4 false flags (E4a mean: 17 of 22, 6 flags).
+\textit{Conclusion.} The hypothesis fails. Stronger augmentation is worse than flips and turns alone on all three seeds, by about 0.05 of val and test macro F1, and it does not make the train--val gap smaller. It is back at the level of E4 without augmentation. The only gain is a stable ranking of melanoma (AUC 0.965 on every seed), but the most likely class finds fewer melanomas. One possible reason: the crop removes part of the lesion border and of the skin around it, and the border is a sign of the diagnosis (an irregular border means melanoma). The light change may also remove a real difference between classes. We did not test the two changes apart, so we cannot say which one hurts.
+
+\paragraph{E6: is the sampler needed?}
+\textit{Hypothesis} (written before the run). All runs of the team recipe use the weighted sampler, but we never tested what it gives. With augmentation, the repeated rare images are no longer identical, so the sampler should help more than in E3b. We compare three ways to handle the imbalance, all with flips and turns: (a) the sampler (E4a); (b) no sampler, plain shuffling, plain loss; (c) no sampler, the class weights $1/\sqrt{n_c}$ in the loss, the same strength as the sampler. We expect: (b) has the highest micro accuracy and nv recall but the lowest balanced accuracy, because the rare classes are seen less often; (c) is close to (a) in balanced accuracy, because it rebalances by the same amount. E3a at 28\,px broke down under the black square with class weights, so we will also look at the black-square benchmark for (c).
+\textit{What we ran.} E4a settings, seeds 7, 8, 9, with \texttt{--sampler shuffle} and \texttt{--loss ce} or \texttt{ce\_w}. For (c) the test loss for early stopping is the same weighted loss.
+\textit{Result} (mean over seeds 7, 8, 9; val unless said otherwise).
+(a) Sampler (E4a): macro F1 0.807, balanced accuracy 0.796, micro accuracy 0.933, test macro F1 0.802, train--val gap 0.15, melanoma AUC 0.950.
+(b) No sampler, plain loss: 0.765, 0.750, 0.919, test 0.790, gap 0.18, melanoma AUC 0.966.
+(c) No sampler, class weights: 0.777, 0.787, 0.923, test 0.791, gap 0.16, melanoma AUC 0.974.
+Mean recall akiec / bkl / mel / nv: (a) 0.65 / 0.79 / 0.67 / 0.98; (b) 0.56 / 0.63 / 0.62 / 0.98; (c) 0.67 / 0.68 / 0.71 / 0.97.
+Mean of the three runs: (a) macro F1 0.836, balanced accuracy 0.831, 17 of 22 melanomas found with 6 false flags; (b) 0.780, 0.769, 14 of 22, 10 flags; (c) 0.803, 0.811, 17 of 22, 10 flags, melanoma AUC 0.981.
+\textit{Conclusion.} The part about (b) holds only half. Without any rebalancing, balanced accuracy is the lowest, as we expected: recall drops for actinic keratosis, benign keratosis and melanoma. But micro accuracy and nv recall are \emph{not} higher than with the sampler (0.919 against 0.933; nv 0.98 in both). So on this data the sampler costs nothing on the large class. The part about (c) holds: class weights give almost the same balanced accuracy as the sampler (0.787 against 0.796, inside the seed spread), and they rank melanoma best of all runs (AUC 0.974). But macro F1 is lower than with the sampler (0.777 against 0.807), because precision is lower for most rare classes (for example akiec 0.67 against 0.83, melanoma 0.59 against 0.64). Unlike E3a at 28\,px, class weights do not break the model here; the weights are softer ($1/\sqrt{n_c}$, a ratio of about 7 between dermatofibroma and nv, against 60 in E3a). We did not run the black-square benchmark for (c), so we cannot say if the E3a failure under a black corner comes back.
+
+\paragraph{E7: augmentation for ResNet-18.}
+\textit{Hypothesis} (written before the run). The gain from augmentation could be a property of ConvNeXt-Tiny only. ResNet-18 with the team recipe (val macro F1 0.619) also overfits. If flips and turns help ResNet-18 by a similar amount, the gain comes from the data and the recipe, not from the network. We expect a mean gain of at least 0.03 of val macro F1 over three seeds.
+\textit{What we ran.} ResNet-18 with the team params (batch size 16), seeds 7, 8, 9, with and without flips and turns. Seed 7 without augmentation is the team run.
+\textit{Result.} Without augmentation, our script with seed 7 gives exactly the team run (val macro F1 0.619, balanced accuracy 0.568), so the comparison is fair. Val macro F1 without augmentation: 0.619, 0.626, 0.724 (mean 0.656, std 0.059); with flips and turns: 0.774, 0.781, 0.762 (mean 0.772, std 0.010). Balanced accuracy: mean 0.607 without, 0.751 with. Test macro F1: mean 0.674 without, 0.766 with. Train macro F1 is 0.998--0.999 without augmentation and 0.96--0.98 with it; the train--val gap falls from 0.34 to 0.19. Best epoch: 15, 7, 7 without; 19, 13, 12 with. Mean recall without and with augmentation: dermatofibroma 0.40 and 0.60, vascular lesions 0.52 and 0.86, benign keratosis 0.55 and 0.72, melanoma 0.56 and 0.70; nv 0.98 in both. Mean of the three augmented runs: val macro F1 0.810, balanced accuracy 0.789, melanoma AUC 0.973, 17 of 22 melanomas with 9 false flags. Training takes 5--7 minutes per run.
+\textit{Conclusion.} The hypothesis holds, and the effect is much larger than we expected: $+0.116$ of val macro F1 and $+0.144$ of balanced accuracy, against $+0.05$ and $+0.06$ for ConvNeXt-Tiny. Every augmented run is better than every run without augmentation. Augmentation also makes ResNet-18 much more stable across seeds (std 0.010 against 0.059). So the gain comes from the data and the recipe, not from ConvNeXt-Tiny. This changes one of our earlier conclusions: the large gap between ConvNeXt-Tiny and ResNet-18 in Table~\ref{tab:cnn-native} was mostly overfitting of ResNet-18. With augmentation for both, ConvNeXt-Tiny is ahead by only 0.035 of macro F1, and the ensemble of three augmented ResNet-18 runs (0.810) is close to the ensemble of three E4a runs (0.836), at about half of the training time (5--7 against 11--18 minutes per run). This is the result we did not expect in the real 128\,px part.
+
+\section{Use of LLMs in this part}
+
+We used Claude (Anthropic) to write and change the training code (new backbones, class weights, sampler, timing), to run the pipeline, and to draft the error analysis and this text.
+
+\paragraph{A wrong suggestion we caught.}
+The LLM read the tuning code and reported a ``test leak'': Optuna used the test split, and early stopping used it too.
+It proposed to tune on train only and to use val for early stopping, and it wrote this change.
+This was wrong for our project.
+In our pipeline val is the hold-out set and test is the tuning set, so the code was correct.
+The ``fix'' would have used the hold-out set for early stopping, which is a real leak.
+We noticed it when we compared the change with how the team uses the splits.
+We reverted the change on both branches and repeated the run.
+
+\paragraph{A second case.}
+In the pen-mark search, the LLM first ranked images by colour and concluded that marks were almost only on nv.
+It also called some threads and fibres ``pen marks'' when it looked at small previews.
+We could not see marks in its examples, so we asked for full-size images and checked each one ourselves: we rejected 6 of its candidates (5 were not marks and 1 was a ruler).
+We also asked for a more careful search.
+The new search found 5 more marks, 3 of them on bcc, and the first conclusion was wrong.
+Lesson: an LLM's reading of images needs a human check at full size.
