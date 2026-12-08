@@ -26,7 +26,7 @@ BRANCHES = {
     "baseline_c": "chore/repro-baseline-most-frequent-c",
     "resnet18_wrs_ce_c": "chore/repro-resnet-18-wrs-ce-loss-128-c",
     "resnet18_da_focal_c": "chore/repro-resnet-18-da-focal-loss-128-c",
-    "convnext_tiny_ft": "origin/feat/fine-tuning",
+    "convnext_tiny_ft": "origin/chore/convnext-tiny-wrs-ce-loss-128-c",
 }
 
 
