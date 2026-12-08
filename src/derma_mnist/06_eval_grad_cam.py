@@ -129,7 +129,12 @@ def _save_grid(
 
 
 def _conv_layer(model: CNN) -> torch.nn.Module:
-    """Last convolutional stage. ResNet-18 uses ``layer4``; the vanilla CNN uses ``hidden``."""
+    """Last convolutional stage. Pretrained backbones name it via ``cam_layer``
+    (``layer4`` for ResNets, the last ``features`` stage for ConvNeXt); the
+    vanilla CNN uses ``hidden``."""
+    cam_layer = getattr(model, "cam_layer", None)
+    if callable(cam_layer):
+        return cam_layer()
     backbone = getattr(model, "backbone", None)
     layer4 = getattr(backbone, "layer4", None)
     if layer4 is not None:

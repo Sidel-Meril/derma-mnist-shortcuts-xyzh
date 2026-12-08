@@ -1,13 +1,25 @@
-"""Stage 04: Optuna search for the DermaMNIST ResNet-18.
+"""Stage 04: Optuna search for a pretrained DermaMNIST backbone.
+
+``--arch`` picks the ImageNet backbone (resnet18, resnet50, convnext_tiny) and
+``--input-size`` the side the 28x28 pixels are resized to inside the model.
+``--class-weights`` and ``--sampler`` are fixed experiment options, not tuned;
+they are passed to every trial and written next to the tuned params.
+
+``--fixed-params FILE`` skips the search: the learning rate, weight decay, and
+batch size are read from FILE (a ``best_params.json`` payload or a flat dict),
+the options above are applied on top, and the tuning plots are short
+placeholders. Use it to change one factor (loss weights, sampler) while the
+optimizer settings stay those of an earlier search.
 
 The study maximizes mean inverse-support-weighted F1 from stratified
 cross-validation on the train and test splits together. The val split is not
-read. Every trial has the same epoch budget. A fold stops early when its eval
+read: it is the holdout for the final score. Every trial has the same epoch budget. A fold stops early when its eval
 focal loss has not improved for ``patience`` epochs, and the trial score
 uses the restored best epoch. Optuna prunes a trial on the running mean of
-fold inverse-support-weighted F1. Each trial fits a pretrained ResNet-18 and
-its new classification head on the shared loaders. Trial settings are depth,
-width, dropout, learning rate, weight decay, and batch size. Trials are stored in a local
+fold inverse-support-weighted F1. Each trial fits the pretrained backbone and
+its new classification head on the shared loaders. Trial settings are learning
+rate, weight decay, and batch size; depth, width, and dropout are fixed because
+the pretrained backbones do not use them. Trials are stored in a local
 SQLite database and resumed when that file already holds the study. The sampler
 is rebuilt from the config seed by replaying those trials, and that seed is not
 written to the database. When the stored study already has the requested number
@@ -50,7 +62,14 @@ from optuna.visualization import (
 from sklearn.model_selection import StratifiedKFold
 
 from derma_mnist.config import EARLY_STOPPING_PATIENCE, MODELING_CONTRACT_PATH, RANDOM_SEED
-from derma_mnist.model import ResNet18, classification_scores, training_device
+from derma_mnist.model import (
+    ARCHS,
+    CLASS_WEIGHT_MODES,
+    SAMPLER_MODES,
+    Pretrained,
+    classification_scores,
+    training_device,
+)
 from derma_mnist.model_contract import ModelingContract
 from derma_mnist.tracking import log_charts, log_metrics, run_config, start
 
@@ -80,15 +99,48 @@ def _save_tuning_plots(
             plot(study).write_html(path)
 
 
+# Checkpoint keys the pretrained backbones carry but do not use.
+_UNUSED_DIMS: dict[str, float | int] = {"n_hidden": 1, "hidden_dim": 128, "dropout": 0.0}
+_INT_KEYS = {"n_hidden", "hidden_dim", "batch_size", "in_features", "n_classes", "input_size"}
+_STR_KEYS = {"arch", "class_weights", "sampler"}
+
+
 def _hparams(trial: optuna.Trial) -> dict[str, float | int]:
+    """Optimizer settings. Fine-tuning an ImageNet backbone with Adam needs a
+    lower learning rate than training from scratch, so the range starts at 1e-4."""
     return {
-        "n_hidden": trial.suggest_int("n_hidden", 1, 3),
-        "hidden_dim": trial.suggest_categorical("hidden_dim", [128, 256, 512]),
-        "dropout": trial.suggest_float("dropout", 0.0, 0.3),
-        "lr": trial.suggest_float("lr", 1e-3, 3e-3, log=True),
+        **_UNUSED_DIMS,
+        "lr": trial.suggest_float("lr", 1e-4, 3e-3, log=True),
         "weight_decay": trial.suggest_float("weight_decay", 1e-6, 3e-4, log=True),
         "batch_size": trial.suggest_categorical("batch_size", [64, 128, 256]),
     }
+
+
+def _typed(params: dict[str, object]) -> dict[str, object]:
+    return {
+        key: str(value)
+        if key in _STR_KEYS
+        else int(value)
+        if key in _INT_KEYS
+        else float(value)
+        for key, value in params.items()
+    }
+
+
+def _study_name(options: dict[str, object]) -> str:
+    """One stored study per backbone and input size, so a new arch starts fresh."""
+    if options["arch"] == "resnet18" and int(options["input_size"]) == 0:
+        return "derma_cnn"
+    return f"derma_cnn__{options['arch']}__{int(options['input_size'])}"
+
+
+def _placeholder_plots(paths: tuple[Path, ...], source: Path) -> None:
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f"<html><body><p>No search: params fixed from {source}.</p></body></html>",
+            encoding="utf-8",
+        )
 
 
 def _sampler(trials: list[optuna.trial.FrozenTrial]) -> TPESampler:
@@ -145,7 +197,31 @@ def run(
     epochs: int = 100,
     patience: int = EARLY_STOPPING_PATIENCE,
     n_splits: int = 3,
+    arch: str = "resnet18",
+    input_size: int = 0,
+    class_weights: str = "none",
+    sampler: str = "none",
+    fixed_params: Path | None = None,
 ) -> dict[str, object]:
+    if arch not in ARCHS:
+        raise ValueError(f"arch must be one of {ARCHS}")
+    if class_weights not in CLASS_WEIGHT_MODES:
+        raise ValueError(f"class_weights must be one of {CLASS_WEIGHT_MODES}")
+    if sampler not in SAMPLER_MODES:
+        raise ValueError(f"sampler must be one of {SAMPLER_MODES}")
+    options: dict[str, object] = {
+        "arch": arch,
+        "input_size": int(input_size),
+        "class_weights": class_weights,
+        "sampler": sampler,
+    }
+    if fixed_params is not None:
+        return _run_fixed(
+            fixed_params,
+            out_path,
+            options,
+            (history_path, importances_path, parallel_path, slice_path),
+        )
     if n_trials < 1:
         raise ValueError("n_trials must be at least 1")
     if n_splits < 2:
@@ -174,12 +250,12 @@ def run(
     n_classes = len(target.categories)
 
     def objective(trial: optuna.Trial) -> float:
-        chosen = _hparams(trial)
+        chosen = {**_hparams(trial), **options}
         chosen["in_features"] = in_features
         chosen["n_classes"] = n_classes
         scores: list[float] = []
         for fold_number, (fit_x, fit_y, val_x, val_y) in enumerate(folds):
-            model = ResNet18.from_hparams(chosen)
+            model = Pretrained.from_hparams(chosen)
             seed = RANDOM_SEED + trial.number * n_splits + fold_number
             train_loader, val_loader = model.data_loaders(
                 fit_x,
@@ -188,6 +264,7 @@ def run(
                 val_y,
                 batch_size=int(chosen["batch_size"]),
                 seed=seed,
+                sampler=sampler,
             )
             model.fit_from_dataset(
                 train_loader,
@@ -215,7 +292,7 @@ def run(
         direction="maximize",
         sampler=TPESampler(seed=RANDOM_SEED),
         pruner=MedianPruner(),
-        study_name="derma_cnn",
+        study_name=_study_name(options),
         storage=_sqlite_url(storage_path),
         load_if_exists=True,
     )
@@ -225,16 +302,15 @@ def run(
         study.optimize(objective, n_trials=remaining, n_jobs=1)
     if study.best_value is None:
         raise RuntimeError("optuna finished without a completed trial")
-    params = {
-        key: int(value)
-        if key in {"n_hidden", "hidden_dim", "batch_size", "in_features", "n_classes"}
-        else float(value)
-        for key, value in {
+    params = _typed(
+        {
+            **_UNUSED_DIMS,
             **study.best_params,
+            **options,
             "in_features": in_features,
             "n_classes": n_classes,
-        }.items()
-    }
+        }
+    )
     val_inv_weight_f1 = float(study.best_trial.user_attrs["val_inv_weight_f1"])
     _save_tuning_plots(study, history_path, importances_path, parallel_path, slice_path)
     payload: dict[str, object] = {
@@ -272,6 +348,47 @@ def run(
                 "charts/parameter_slice": slice_path,
             },
         )
+    return payload
+
+
+def _run_fixed(
+    source: Path,
+    out_path: Path,
+    options: dict[str, object],
+    plot_paths: tuple[Path, ...],
+) -> dict[str, object]:
+    """Skip Optuna: take the optimizer settings from ``source``, apply ``options``."""
+    loaded = json.loads(source.read_text(encoding="utf-8"))
+    stored = loaded.get("params", loaded)
+    contract = ModelingContract.load(MODELING_CONTRACT_PATH)
+    tensor = contract.tensor_feature()
+    if tensor.shape is None:
+        raise ValueError("pixels feature is missing a shape")
+    target = next(column for column in contract.columns if column.name == contract.target)
+    if not target.categories:
+        raise ValueError("target is missing categories")
+    params = _typed(
+        {
+            **_UNUSED_DIMS,
+            "lr": stored["lr"],
+            "weight_decay": stored["weight_decay"],
+            "batch_size": stored["batch_size"],
+            **options,
+            "in_features": math.prod(tensor.shape),
+            "n_classes": len(target.categories),
+        }
+    )
+    _placeholder_plots(plot_paths, source)
+    payload: dict[str, object] = {
+        "params": params,
+        "val_inv_weight_f1": loaded.get("val_inv_weight_f1"),
+        "fixed_from": source.as_posix(),
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(f"fixed params from {source} -> {out_path}")
+    with start("tune", run_config(params, fixed_from=source.as_posix())) as tracked:
+        log_metrics(tracked, dict(params), prefix="best_params")
     return payload
 
 
@@ -313,6 +430,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--patience", type=int, default=EARLY_STOPPING_PATIENCE)
     parser.add_argument("--n-splits", type=int, default=5)
+    parser.add_argument("--arch", choices=ARCHS, default="resnet18")
+    parser.add_argument("--input-size", type=int, default=0)
+    parser.add_argument("--class-weights", choices=CLASS_WEIGHT_MODES, default="none")
+    parser.add_argument("--sampler", choices=SAMPLER_MODES, default="none")
+    parser.add_argument("--fixed-params", type=Path, default=None)
     args = parser.parse_args(argv)
     run(
         args.data,
@@ -328,6 +450,11 @@ def main(argv: list[str] | None = None) -> int:
         epochs=args.epochs,
         patience=args.patience,
         n_splits=args.n_splits,
+        arch=args.arch,
+        input_size=args.input_size,
+        class_weights=args.class_weights,
+        sampler=args.sampler,
+        fixed_params=args.fixed_params,
     )
     return 0
 

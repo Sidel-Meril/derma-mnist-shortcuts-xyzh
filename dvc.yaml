@@ -55,6 +55,13 @@ stages:
       --importances reports/plots/param_importances.html
       --parallel reports/plots/parallel_coordinate.html
       --slice reports/plots/parameter_slice.html
+      --arch convnext_tiny
+      --input-size 128
+      --class-weights none
+      --sampler none
+      --n-trials 6
+      --n-splits 3
+      --epochs 20
     deps:
       - src/derma_mnist/04_tune.py
       - src/derma_mnist/tracking.py
@@ -84,6 +91,7 @@ stages:
       --plot reports/plots/loss.png
       --accuracy-plot reports/plots/accuracy.png
       --f1-plot reports/plots/f1.png
+      --performance reports/performance.json
     deps:
       - src/derma_mnist/05_train.py
       - src/derma_mnist/tracking.py
@@ -100,6 +108,9 @@ stages:
       - reports/plots/loss.png
       - reports/plots/accuracy.png
       - reports/plots/f1.png
+    metrics:
+      - reports/performance.json:
+          cache: false
 
   eval:
     cmd: >

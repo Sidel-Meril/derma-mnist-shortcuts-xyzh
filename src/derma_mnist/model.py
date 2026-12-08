@@ -11,6 +11,15 @@ brightness. The eval loader keeps the stored pixels.
 ``ResNet18`` is that same training loop on an ImageNet ResNet-18. Its final
 linear layer is a new DermaMNIST head, and the backbone stays trainable.
 
+``Pretrained`` generalizes ``ResNet18`` to other ImageNet backbones
+(``resnet18``, ``resnet50``, ``convnext_tiny``), picked by the ``arch`` hparam.
+``input_size`` resizes the 28x28 pixels inside ``forward`` (0 keeps them), which
+ConvNeXt needs: its four downsampling stages shrink a 28x28 map below one pixel.
+``class_weights`` (``none``, ``inverse``, ``sqrt_inverse``) sets the focal loss
+``alpha`` from train-split class counts. ``sampler`` (``none``, ``balanced``)
+draws train rows with replacement so every class is equally likely per batch.
+All four are stored in the checkpoint hparams.
+
 ``CNN.load`` uses a local checkpoint when one is already on disk. Otherwise the
 latest fit is read from the DVC remote in ``.dvc/config`` with ``dvc.api.open``
 and cached by md5. An ``s3://`` remote needs ``AWS_ACCESS_KEY_ID`` and
@@ -29,8 +38,15 @@ import torch
 from dotenv import load_dotenv
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.data import DataLoader, Dataset, TensorDataset
-from torchvision.models import ResNet18_Weights, resnet18
+from torch.utils.data import DataLoader, Dataset, TensorDataset, WeightedRandomSampler
+from torchvision.models import (
+    ConvNeXt_Tiny_Weights,
+    ResNet18_Weights,
+    ResNet50_Weights,
+    convnext_tiny,
+    resnet18,
+    resnet50,
+)
 
 from derma_mnist.config import BRIGHTNESS_STD, IMAGE_BORDER, PIXEL_MEAN, PIXEL_STD, ROOT
 
@@ -41,13 +57,54 @@ LOCAL_MODEL = ROOT / "models" / "checkpoints" / "derma_cnn.pt"
 _session: tuple[str, str | None, Path] | None = None
 
 _ARCH_KEYS = ("n_hidden", "hidden_dim", "dropout", "in_features", "n_classes")
+# Experiment options. Older checkpoints lack them; the defaults below apply.
+_OPTION_DEFAULTS: dict[str, str | int] = {
+    "arch": "resnet18",
+    "input_size": 0,
+    "class_weights": "none",
+    "sampler": "none",
+}
+CLASS_WEIGHT_MODES = ("none", "inverse", "sqrt_inverse")
+SAMPLER_MODES = ("none", "balanced")
+
+
+def option(hparams: dict[str, object], name: str) -> str | int:
+    """An experiment option from hparams, or its default for older records."""
+    value = hparams.get(name, _OPTION_DEFAULTS[name])
+    return int(value) if name == "input_size" else str(value)
 
 
 def training_device() -> torch.device:
-    """CUDA when a GPU is present, otherwise CPU."""
+    """CUDA, then Apple MPS, otherwise CPU. ``DERMA_DEVICE`` overrides the pick."""
+    forced = os.getenv("DERMA_DEVICE", "").strip()
+    if forced:
+        return torch.device(forced)
     if torch.cuda.is_available():
         return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
     return torch.device("cpu")
+
+
+def class_weights(labels: np.ndarray, n_classes: int, mode: str) -> torch.Tensor | None:
+    """Per-class focal-loss ``alpha`` from train labels.
+
+    ``inverse`` is ``N / (K * n_c)``, the sklearn "balanced" weight, so a uniform
+    split gives 1 for every class. ``sqrt_inverse`` is its square root, a softer
+    push toward rare classes. ``none`` returns None (no reweighting).
+    """
+    if mode not in CLASS_WEIGHT_MODES:
+        raise ValueError(f"class_weights must be one of {CLASS_WEIGHT_MODES}")
+    if mode == "none":
+        return None
+    counts = np.bincount(np.asarray(labels, dtype=np.int64), minlength=n_classes).astype(
+        np.float64
+    )
+    counts = np.maximum(counts, 1.0)
+    weights = counts.sum() / (n_classes * counts)
+    if mode == "sqrt_inverse":
+        weights = np.sqrt(weights)
+    return torch.tensor(weights, dtype=torch.float32)
 
 
 def seed_all(seed: int) -> None:
@@ -461,22 +518,41 @@ class CNN(nn.Module):
         *,
         batch_size: int,
         seed: int,
+        sampler: str = "none",
     ) -> tuple[DataLoader, DataLoader]:
         """Shuffled train loader and an ordered eval loader.
 
         Train rows are flipped, randomly cropped to the inner frame, and
-        brightness-shifted. Eval rows are the stored pixels.
+        brightness-shifted. Eval rows are the stored pixels. With
+        ``sampler="balanced"`` train rows are drawn with replacement, each with
+        weight ``1 / n_c`` of its class, so an epoch has the same number of
+        rows but every class is equally likely.
         """
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")
+        if sampler not in SAMPLER_MODES:
+            raise ValueError(f"sampler must be one of {SAMPLER_MODES}")
         generator = torch.Generator()
         generator.manual_seed(seed)
         loader_kwargs = {"pin_memory": True} if training_device().type == "cuda" else {}
+        order: dict[str, object] = {"shuffle": True}
+        if sampler == "balanced":
+            targets = np.asarray(train_y, dtype=np.int64)
+            counts = np.bincount(targets).astype(np.float64)
+            row_weights = 1.0 / counts[targets]
+            order = {
+                "sampler": WeightedRandomSampler(
+                    torch.as_tensor(row_weights, dtype=torch.double),
+                    num_samples=len(targets),
+                    replacement=True,
+                    generator=generator,
+                )
+            }
         train_loader = DataLoader(
             _TrainPixels(train_x, train_y, generator),
             batch_size=batch_size,
-            shuffle=True,
             generator=generator,
+            **order,
             **loader_kwargs,
         )
         eval_loader = DataLoader(
@@ -516,6 +592,7 @@ class CNN(nn.Module):
             eval_y,
             batch_size=int(hparams["batch_size"]),
             seed=seed,
+            sampler=str(option(hparams, "sampler")),
         )
         return self.fit_from_dataset(
             train_loader,
@@ -568,7 +645,7 @@ class CNN(nn.Module):
             lr=float(hparams["lr"]),
             weight_decay=float(hparams["weight_decay"]),
         )
-        criterion = FocalLoss()
+        criterion = FocalLoss(alpha=self._loss_alpha(train_loader, hparams))
         history: dict[str, list[float]] = {"train": [], "eval": []}
         if record_scores:
             for split in ("train", "eval"):
@@ -623,6 +700,22 @@ class CNN(nn.Module):
         self.cpu()
         return history
 
+    def _loss_alpha(
+        self, train_loader: DataLoader, hparams: dict[str, float | int]
+    ) -> torch.Tensor | None:
+        """Focal-loss class weights from the train rows, per ``class_weights``."""
+        mode = str(option(hparams, "class_weights"))
+        if mode == "none":
+            return None
+        dataset = train_loader.dataset
+        targets = getattr(dataset, "targets", None)
+        if targets is None and isinstance(dataset, TensorDataset):
+            targets = dataset.tensors[1]
+        if targets is None:
+            raise TypeError("class_weights needs a train dataset with targets")
+        labels = torch.as_tensor(targets).cpu().numpy()
+        return class_weights(labels, int(self.logits.out_features), mode)
+
     @torch.inference_mode()
     def predict_proba(self, pixels: np.ndarray, batch_size: int) -> np.ndarray:
         """Class probabilities. Column order is the label index."""
@@ -652,7 +745,11 @@ class CNN(nn.Module):
                 "state_dict": module.state_dict(),
                 "columns": list(columns),
                 "hparams": {
-                    key: hparams[key] for key in (*_ARCH_KEYS, "lr", "weight_decay", "batch_size")
+                    **{
+                        key: hparams[key]
+                        for key in (*_ARCH_KEYS, "lr", "weight_decay", "batch_size")
+                    },
+                    **{key: option(hparams, key) for key in _OPTION_DEFAULTS if key in hparams},
                 },
             },
             path,
@@ -679,15 +776,27 @@ class CNN(nn.Module):
         return {"model": model, "columns": list(blob["columns"]), "hparams": dict(hparams)}
 
 
-class ResNet18(CNN):
-    """ImageNet ResNet-18 with a new head for the DermaMNIST classes.
+_BACKBONES = {
+    "resnet18": (resnet18, ResNet18_Weights.IMAGENET1K_V1),
+    "resnet50": (resnet50, ResNet50_Weights.IMAGENET1K_V2),
+    "convnext_tiny": (convnext_tiny, ConvNeXt_Tiny_Weights.IMAGENET1K_V1),
+}
+ARCHS = tuple(_BACKBONES)
+# Smallest input side each backbone can take without its map falling below 1x1.
+_MIN_SIDE = {"resnet18": 1, "resnet50": 1, "convnext_tiny": 32}
 
-    The constructor takes the same arguments as ``CNN``, so ``from_hparams``
-    and ``load`` keep the checkpoint keys. Depth, width, and dropout stay on
-    that record. The body is ResNet-18. The inherited ``data_loaders`` yield
-    the stored 3x28x28 pixels. The ImageNet classifier is replaced with
-    ``n_classes`` logits. A fit reinitializes that head, then Adam updates the
-    backbone and the head together.
+
+class Pretrained(CNN):
+    """An ImageNet backbone with a new head for the DermaMNIST classes.
+
+    ``arch`` picks the backbone from ``ARCHS``. The constructor takes the same
+    arguments as ``CNN``, so ``from_hparams`` and ``load`` keep the checkpoint
+    keys; depth, width, and dropout stay on that record and are unused. The
+    inherited ``data_loaders`` yield the stored 3x28x28 pixels; with
+    ``input_size`` > 0, ``forward`` resizes them bilinearly to that side first.
+    The ImageNet classifier is replaced with ``n_classes`` logits. A fit
+    reinitializes that head, then Adam updates the backbone and the head
+    together.
     """
 
     def __init__(
@@ -698,45 +807,88 @@ class ResNet18(CNN):
         *,
         in_features: int = 2352,
         n_classes: int = 7,
+        arch: str = "resnet18",
+        input_size: int = 0,
     ) -> None:
         super(CNN, self).__init__()
         if n_hidden < 1:
             raise ValueError("n_hidden must be at least 1")
-        _image_side(in_features)
-        backbone = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1)
-        backbone.fc = nn.Linear(backbone.fc.in_features, n_classes)
+        if arch not in _BACKBONES:
+            raise ValueError(f"arch must be one of {ARCHS}")
+        side = _image_side(in_features)
+        effective = int(input_size) if int(input_size) > 0 else side
+        if effective < _MIN_SIDE[arch]:
+            raise ValueError(
+                f"{arch} needs input_size >= {_MIN_SIDE[arch]}; got {effective}. "
+                "Set input_size (e.g. 64) to upsample the 28x28 pixels."
+            )
+        self.arch = arch
+        self.input_size = int(input_size)
+        build, weights = _BACKBONES[arch]
+        backbone = build(weights=weights)
+        if arch == "convnext_tiny":
+            old = backbone.classifier[2]
+            backbone.classifier[2] = nn.Linear(old.in_features, n_classes)
+        else:
+            backbone.fc = nn.Linear(backbone.fc.in_features, n_classes)
         for param in backbone.parameters():
             param.requires_grad = True
         self.backbone = backbone
 
+    @classmethod
+    def from_hparams(cls, hparams: dict[str, float | int]) -> Pretrained:
+        """Build the backbone named in a tune result or a checkpoint."""
+        return cls(
+            n_hidden=int(hparams["n_hidden"]),
+            hidden_dim=int(hparams["hidden_dim"]),
+            dropout=float(hparams["dropout"]),
+            in_features=int(hparams["in_features"]),
+            n_classes=int(hparams["n_classes"]),
+            arch=str(option(hparams, "arch")),
+            input_size=int(option(hparams, "input_size")),
+        )
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.input_size > 0 and int(x.shape[-1]) != self.input_size:
+            x = F.interpolate(
+                x, size=(self.input_size, self.input_size), mode="bilinear", align_corners=False
+            )
         return self.backbone(x)
 
     @property
     def logits(self) -> nn.Linear:
-        head = self.backbone.fc
+        head = self.backbone.classifier[2] if self.arch == "convnext_tiny" else self.backbone.fc
         if not isinstance(head, nn.Linear):
-            raise TypeError("ResNet18 head must be a linear layer")
+            raise TypeError(f"{self.arch} head must be a linear layer")
         return head
+
+    def cam_layer(self) -> nn.Module:
+        """Last convolutional stage for Grad-CAM."""
+        if self.arch == "convnext_tiny":
+            return self.backbone.features[-1]
+        return self.backbone.layer4
 
     def _reset_parameters(self) -> None:
         """Reinitialize the new head and leave the ImageNet backbone in place."""
-        head = self.backbone.fc
-        if isinstance(head, nn.Linear):
-            head.reset_parameters()
+        self.logits.reset_parameters()
+
+
+# The ResNet-18 run (commit aa142a3) used this name; ``arch`` defaults to resnet18.
+ResNet18 = Pretrained
 
 
 def load_checkpoint(path: Path | str | None = None) -> dict[str, object]:
-    """Load a fitted checkpoint as ``ResNet18`` or ``CNN``.
+    """Load a fitted checkpoint as ``Pretrained`` or ``CNN``.
 
-    Keys under ``backbone.`` select ``ResNet18``. Any other state dict selects
-    the vanilla CNN. The returned keys are ``model``, ``columns``, and ``hparams``.
+    Keys under ``backbone.`` select ``Pretrained`` (its ``arch`` hparam, or
+    resnet18 for older checkpoints). Any other state dict selects the vanilla
+    CNN. The returned keys are ``model``, ``columns``, and ``hparams``.
     """
     resolved = ensure_model_file(path)
     blob = torch.load(resolved, map_location="cpu", weights_only=False)
     state = blob.get("state_dict") if isinstance(blob, dict) else None
     if isinstance(state, dict) and any(str(key).startswith("backbone.") for key in state):
-        return ResNet18.load(resolved)
+        return Pretrained.load(resolved)
     return CNN.load(resolved)
 
 

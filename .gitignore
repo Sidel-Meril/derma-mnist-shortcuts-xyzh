@@ -19,6 +19,8 @@ models/checkpoints/*
 !models/checkpoints/.gitkeep
 reports/*
 !reports/.gitkeep
+!reports/best_params.json
+!reports/performance.json
 !reports/plots/
 reports/plots/*
 !reports/plots/.gitkeep
